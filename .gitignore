@@ -32,3 +32,10 @@
 *.out
 *.app
 
+
+# Build directories
+build/
+build-*/
+cmake-build-*/
+compile_commands.json
+.cache/
