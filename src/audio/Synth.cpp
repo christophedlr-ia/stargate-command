@@ -145,27 +145,32 @@ void addClick(Buffer& buffer, std::size_t start, float length, float cutoff, flo
 
 Samples chevronEngage()
 {
-    // Lasts as long as the engage animation (0.9 s): a high, metallic servo
-    // whine that rises while the chevron slides down and falls as it returns.
+    // Lasts as long as the engage animation (0.9 s): a dull metallic slide,
+    // swelling while the chevron moves down and fading as it returns. Mostly
+    // filtered noise with a low, quiet servo tone, so it does not sound like
+    // a drill.
     const float length = 0.9f;
     Buffer b(frames(length), 0.f);
     Noise noise;
-    Resonator scrapeA, scrapeB;
+    Resonator bodyA, bodyB, bodyC;
+    LowPass dull;
     float phase = 0.f;
     for (std::size_t i = 0; i < b.size(); ++i) {
         const float t = static_cast<float>(i) / Rate;
         const float p = t / length;
         const float motion = std::sin(p * std::numbers::pi_v<float>);
-        const float hz = 1700.f + 900.f * motion;
+        const float hz = 300.f + 120.f * motion;
         phase += Pi2 * hz / Rate;
-        const float whine = std::sin(phase) + 0.35f * std::sin(phase * 2.01f) + 0.15f * std::sin(phase * 3.03f);
+        const float servo = std::sin(phase) + 0.3f * std::sin(phase * 2.f);
         const float n = noise();
-        const float scrape = scrapeA.process(n, 3200.f + 600.f * motion, 18.f) * 3.f
-                             + scrapeB.process(n, 5100.f, 25.f) * 2.f;
-        b[i] = (whine * 0.25f + scrape) * motion * envelope(t, length, 0.03f, 0.08f);
+        const float slide = bodyA.process(n, 620.f + 120.f * motion, 12.f) * 3.f
+                            + bodyB.process(n, 980.f, 15.f) * 2.f
+                            + bodyC.process(n, 1450.f, 18.f) * 1.f;
+        const float grain = 0.7f + 0.3f * std::sin(Pi2 * 31.f * t);
+        b[i] = dull.process(slide * grain + servo * 0.12f, 1800.f) * motion * envelope(t, length, 0.03f, 0.08f);
     }
-    // Tick of the servo starting.
-    addClick(b, 0, 0.015f, 2500.f, 0.6f, noise);
+    // Dull tick of the mechanism starting.
+    addClick(b, 0, 0.02f, 900.f, 0.5f, noise);
     fadeEdges(b);
     return toSamples(b, 0.45f);
 }
@@ -291,11 +296,11 @@ Buffer irisBlades()
         const float t = static_cast<float>(i) / Rate;
         const float p = t / IrisTravel;
         const float n = noise();
-        const float scrape = metalA.process(n, 1900.f + 300.f * p, 22.f) * 2.5f
-                             + metalB.process(n, 2900.f, 30.f) * 2.f
-                             + metalC.process(n, 4300.f - 500.f * p, 30.f) * 1.5f;
+        const float scrape = metalA.process(n, 1100.f + 200.f * p, 20.f) * 2.5f
+                             + metalB.process(n, 1700.f, 25.f) * 2.f
+                             + metalC.process(n, 2500.f - 300.f * p, 25.f) * 1.f;
         const float rattle = std::pow(std::abs(std::sin(Pi2 * 14.f * t)), 10.f);
-        const float h = n - hiss.process(n, 3000.f);
+        const float h = hiss.process(n, 1500.f);
         const float motor = std::sin(Pi2 * (85.f + 10.f * t) * t) * 0.25f;
         b[i] = (scrape * (0.5f + rattle) + h * 0.12f + motor) * (0.45f + 0.55f * p) * envelope(t, IrisTravel, 0.08f, 0.02f);
     }
@@ -310,10 +315,10 @@ Samples irisClose()
     Noise noise;
     // The blades meet: heavy metallic clang.
     const std::size_t hit = frames(IrisTravel - 0.02f);
-    addClick(b, hit, 0.02f, 2500.f, 1.2f, noise);
+    addClick(b, hit, 0.02f, 1500.f, 1.f, noise);
     addThump(b, hit, 110.f, 45.f, 0.35f, 1.2f);
-    addRing(b, hit, 205.f, 1.1f, 0.55f);
-    addRing(b, hit, 690.f, 0.6f, 0.25f);
+    addRing(b, hit, 170.f, 1.1f, 0.55f);
+    addRing(b, hit, 480.f, 0.6f, 0.2f);
     fadeEdges(b);
     return toSamples(b, 0.8f);
 }
@@ -324,14 +329,14 @@ Samples irisOpen()
     // moment the blades are stowed, after a short unlatching click.
     Buffer b = irisBlades();
     Buffer ring(frames(IrisTravel), 0.f);
-    addRing(ring, 0, 205.f, 1.1f, 0.5f);
-    addRing(ring, 0, 690.f, 0.6f, 0.2f);
+    addRing(ring, 0, 170.f, 1.1f, 0.5f);
+    addRing(ring, 0, 480.f, 0.6f, 0.15f);
     for (std::size_t i = 0; i < b.size(); ++i)
         b[i] += ring[i];
     std::ranges::reverse(b);
     b.resize(frames(IrisTravel + 0.4f), 0.f);
     Noise noise;
-    addClick(b, 0, 0.015f, 2500.f, 0.8f, noise);
+    addClick(b, 0, 0.015f, 1500.f, 0.7f, noise);
     // Soft stop as the blades reach their housing.
     const std::size_t stop = frames(IrisTravel - 0.01f);
     addThump(b, stop, 130.f, 60.f, 0.25f, 0.8f);
