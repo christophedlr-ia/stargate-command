@@ -76,6 +76,8 @@ public:
         m_resolver = std::move(resolver);
     }
     void setOnMessage(std::function<void(const std::string&, Severity)> callback) { m_onMessage = std::move(callback); }
+    /// Travellers or debris hit the closed iris.
+    void setOnImpact(std::function<void()> callback) { m_onImpact = std::move(callback); }
     void setOnStateChanged(std::function<void(State, Direction)> callback) { m_onStateChanged = std::move(callback); }
 
 private:
@@ -108,6 +110,7 @@ private:
     std::function<const dial::Destination*(const dial::Address&)> m_resolver = dial::findDestination;
     std::function<void(const std::string&, Severity)> m_onMessage;
     std::function<void(State, Direction)> m_onStateChanged;
+    std::function<void()> m_onImpact;
 };
 
 } // namespace sgc::control
