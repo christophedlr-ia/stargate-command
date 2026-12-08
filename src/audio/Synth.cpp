@@ -1,6 +1,7 @@
 #include "audio/Synth.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <numbers>
 #include <random>
@@ -34,6 +35,20 @@ struct LowPass {
         const float a = 1.f - std::exp(-Pi2 * cutoff / Rate);
         state += a * (input - state);
         return state;
+    }
+};
+
+/// Two-pole resonant band-pass filter: gives noise a metallic pitch.
+struct Resonator {
+    float y1 = 0.f;
+    float y2 = 0.f;
+    float process(float input, float hz, float q)
+    {
+        const float r = std::exp(-std::numbers::pi_v<float> * hz / (q * Rate));
+        const float y = (1.f - r) * input + 2.f * r * std::cos(Pi2 * hz / Rate) * y1 - r * r * y2;
+        y2 = y1;
+        y1 = y;
+        return y;
     }
 };
 
@@ -129,18 +144,84 @@ void addClick(Buffer& buffer, std::size_t start, float length, float cutoff, flo
 }
 } // namespace
 
+Samples chevronEngage()
+{
+    // Lasts as long as the engage animation (0.9 s): a dull metallic slide,
+    // swelling while the chevron moves down and fading as it returns. Mostly
+    // filtered noise with a low, quiet servo tone, so it does not sound like
+    // a drill.
+    const float length = 0.9f;
+    Buffer b(frames(length), 0.f);
+    Noise noise;
+    Resonator bodyA, bodyB, bodyC;
+    LowPass dull;
+    float phase = 0.f;
+    for (std::size_t i = 0; i < b.size(); ++i) {
+        const float t = static_cast<float>(i) / Rate;
+        const float p = t / length;
+        const float motion = std::sin(p * std::numbers::pi_v<float>);
+        const float hz = 300.f + 120.f * motion;
+        phase += Pi2 * hz / Rate;
+        const float servo = std::sin(phase) + 0.3f * std::sin(phase * 2.f);
+        const float n = noise();
+        const float slide = bodyA.process(n, 620.f + 120.f * motion, 12.f) * 3.f
+                            + bodyB.process(n, 980.f, 15.f) * 2.f
+                            + bodyC.process(n, 1450.f, 18.f) * 1.f;
+        const float grain = 0.7f + 0.3f * std::sin(Pi2 * 31.f * t);
+        b[i] = dull.process(slide * grain + servo * 0.12f, 1800.f) * motion * envelope(t, length, 0.03f, 0.08f);
+    }
+    // Dull tick of the mechanism starting.
+    addClick(b, 0, 0.02f, 900.f, 0.5f, noise);
+    fadeEdges(b);
+    return toSamples(b, 0.45f);
+}
+
 Samples chevronLock()
 {
-    Buffer b(frames(0.9f), 0.f);
+    Buffer b(frames(0.5f), 0.f);
     Noise noise;
-    // The chevron slides down, then locks with a heavy clunk.
-    addClick(b, 0, 0.05f, 1500.f, 0.35f, noise);
-    const std::size_t lock = frames(0.07f);
-    addThump(b, lock, 140.f, 48.f, 0.5f, 1.f);
-    addClick(b, lock, 0.04f, 800.f, 0.6f, noise);
-    addRing(b, lock, 310.f, 0.8f, 0.22f);
+    // Sharp metallic "clac": a bright latch click, short high rings and a
+    // small body, without the heavy low thump.
+    addClick(b, 0, 0.012f, 3500.f, 1.2f, noise);
+    addClick(b, frames(0.006f), 0.02f, 1800.f, 0.5f, noise);
+    addRing(b, 0, 1150.f, 0.3f, 0.35f);
+    addRing(b, 0, 530.f, 0.25f, 0.2f);
+    addThump(b, 0, 240.f, 110.f, 0.1f, 0.45f);
     fadeEdges(b);
-    return toSamples(b, 0.9f);
+    return toSamples(b, 0.85f);
+}
+
+Samples ringStop()
+{
+    // Thin metal plate struck with a hammer: a low fundamental with the
+    // inharmonic modes of a plate, slightly detuned pairs that beat, and a
+    // brief pitch drop as the plate flexes under the blow.
+    const float length = 1.6f;
+    Buffer b(frames(length), 0.f);
+    Noise noise;
+    constexpr float ratios[] = {1.f, 1.59f, 2.14f, 2.65f, 3.16f, 3.65f};
+    constexpr float levels[] = {1.f, 0.55f, 0.4f, 0.25f, 0.15f, 0.1f};
+    constexpr float baseHz = 135.f;
+    std::array<float, 6> phases{};
+    std::array<float, 6> detuned{};
+    for (std::size_t i = 0; i < b.size(); ++i) {
+        const float t = static_cast<float>(i) / Rate;
+        const float bend = 1.f + 0.04f * decay(t, 0.03f);
+        float v = 0.f;
+        for (std::size_t k = 0; k < phases.size(); ++k) {
+            const float hz = baseHz * ratios[k] * bend;
+            phases[k] += Pi2 * hz / Rate;
+            detuned[k] += Pi2 * hz * 1.004f / Rate;
+            const float life = length * 0.45f / (1.f + 0.6f * static_cast<float>(k));
+            v += levels[k] * (std::sin(phases[k]) + 0.5f * std::sin(detuned[k])) * decay(t, life);
+        }
+        b[i] = v * std::min(1.f, t * 2000.f);
+    }
+    // The hammer itself: a short dull knock.
+    addThump(b, 0, 180.f, 90.f, 0.08f, 0.6f);
+    addClick(b, 0, 0.01f, 1200.f, 0.5f, noise);
+    fadeEdges(b);
+    return toSamples(b, 0.6f);
 }
 
 Samples chevronFail()
@@ -235,24 +316,67 @@ Samples horizonClose()
     return toSamples(b, 0.8f);
 }
 
-Samples irisMove()
+namespace {
+constexpr float IrisTravel = 1.4f; // gate::Iris::MoveDuration
+
+/// Blades sliding over each other for the whole travel, growing louder.
+Buffer irisBlades()
 {
-    const float length = 1.5f;
-    Buffer b(frames(length), 0.f);
+    Buffer b(frames(IrisTravel), 0.f);
     Noise noise;
-    LowPass hiss, slide;
+    LowPass hiss;
+    Resonator metalA, metalB, metalC;
     for (std::size_t i = 0; i < b.size(); ++i) {
         const float t = static_cast<float>(i) / Rate;
-        // Hydraulic hiss and the rattle of 20 blades sliding over each other.
-        const float h = noise() - hiss.process(noise(), 3000.f);
-        const float rattle = std::pow(std::abs(std::sin(Pi2 * 14.f * t)), 12.f) * slide.process(noise(), 1200.f) * 6.f;
-        const float motor = std::sin(Pi2 * (85.f + 10.f * t) * t) * 0.3f;
-        b[i] = (h * 0.3f + rattle + motor) * envelope(t, length, 0.1f, 0.25f);
+        const float p = t / IrisTravel;
+        const float n = noise();
+        const float scrape = metalA.process(n, 1100.f + 200.f * p, 20.f) * 2.5f
+                             + metalB.process(n, 1700.f, 25.f) * 2.f
+                             + metalC.process(n, 2500.f - 300.f * p, 25.f) * 1.f;
+        const float rattle = std::pow(std::abs(std::sin(Pi2 * 14.f * t)), 10.f);
+        const float h = hiss.process(n, 1500.f);
+        const float motor = std::sin(Pi2 * (85.f + 10.f * t) * t) * 0.25f;
+        b[i] = (scrape * (0.5f + rattle) + h * 0.12f + motor) * (0.45f + 0.55f * p) * envelope(t, IrisTravel, 0.08f, 0.02f);
     }
-    // Final thud of the blades meeting.
-    addThump(b, frames(1.3f), 120.f, 50.f, 0.2f, 0.7f);
+    return b;
+}
+} // namespace
+
+Samples irisClose()
+{
+    Buffer b = irisBlades();
+    b.resize(frames(IrisTravel + 1.1f), 0.f);
+    Noise noise;
+    // The blades meet: heavy metallic clang.
+    const std::size_t hit = frames(IrisTravel - 0.02f);
+    addClick(b, hit, 0.02f, 1500.f, 1.f, noise);
+    addThump(b, hit, 110.f, 45.f, 0.35f, 1.2f);
+    addRing(b, hit, 170.f, 1.1f, 0.55f);
+    addRing(b, hit, 480.f, 0.6f, 0.2f);
     fadeEdges(b);
-    return toSamples(b, 0.7f);
+    return toSamples(b, 0.8f);
+}
+
+Samples irisOpen()
+{
+    // The closing sound played backwards: the clang's ring swells up to the
+    // moment the blades are stowed, after a short unlatching click.
+    Buffer b = irisBlades();
+    Buffer ring(frames(IrisTravel), 0.f);
+    addRing(ring, 0, 170.f, 1.1f, 0.5f);
+    addRing(ring, 0, 480.f, 0.6f, 0.15f);
+    for (std::size_t i = 0; i < b.size(); ++i)
+        b[i] += ring[i];
+    std::ranges::reverse(b);
+    b.resize(frames(IrisTravel + 0.4f), 0.f);
+    Noise noise;
+    addClick(b, 0, 0.015f, 1500.f, 0.7f, noise);
+    // Soft stop as the blades reach their housing.
+    const std::size_t stop = frames(IrisTravel - 0.01f);
+    addThump(b, stop, 130.f, 60.f, 0.25f, 0.8f);
+    addClick(b, stop, 0.02f, 1500.f, 0.4f, noise);
+    fadeEdges(b);
+    return toSamples(b, 0.75f);
 }
 
 Samples irisImpact()

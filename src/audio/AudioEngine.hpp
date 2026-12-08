@@ -13,7 +13,20 @@ namespace sgc::audio {
 /// they can overlap) and loops that fade in and out.
 class AudioEngine {
 public:
-    enum class Sfx { ChevronLock, ChevronFail, Kawoosh, HorizonClose, IrisMove, IrisImpact, DhdKey, ErrorBuzz, Count };
+    enum class Sfx {
+        ChevronEngage,
+        ChevronLock,
+        ChevronFail,
+        RingStop,
+        Kawoosh,
+        HorizonClose,
+        IrisClose,
+        IrisOpen,
+        IrisImpact,
+        DhdKey,
+        ErrorBuzz,
+        Count
+    };
     enum class Loop { RingRoll, HorizonHum, Alarm, Count };
 
     AudioEngine();
