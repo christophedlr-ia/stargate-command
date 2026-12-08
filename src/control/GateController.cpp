@@ -8,6 +8,7 @@ using namespace dial;
 
 namespace {
 constexpr float PauseBetweenChevrons = 0.35f;
+constexpr float RingSettleDelay = 1.2f; // the ring's stop is heard before the chevron engages
 constexpr float IncomingChevronPause = 0.25f;
 // Incoming wormhole timeline, in seconds after it opened.
 constexpr float CodeTime = 4.f;
@@ -262,6 +263,7 @@ void GateController::updateDialing(float dt)
     case Step::Rotate: {
         if (m_direction == Direction::Incoming) {
             // The ring does not turn for an incoming activation.
+            m_timer = 0.f;
             m_step = Step::Rotating;
             break;
         }
@@ -273,12 +275,17 @@ void GateController::updateDialing(float dt)
         const auto direction = m_index % 2 == 0 ? gate::GateView::Direction::CounterClockwise
                                                 : gate::GateView::Direction::Clockwise;
         m_gate.rotateToGlyph(m_address[m_index], direction);
+        m_timer = RingSettleDelay;
         m_step = Step::Rotating;
         break;
     }
 
     case Step::Rotating: {
         if (m_gate.isRotating())
+            break;
+        // Short pause once the ring has stopped.
+        m_timer -= dt;
+        if (m_timer > 0.f)
             break;
         const int slot = gate::GateView::chevronSlot(static_cast<int>(m_index), length);
         const std::string chevron = "Chevron " + std::to_string(m_index + 1) + " non verrouillé : ";
