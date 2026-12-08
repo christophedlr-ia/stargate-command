@@ -12,6 +12,7 @@ namespace sgc::gate {
 class GateView {
 public:
     enum class ChevronState { Off, Engaging, Locked };
+    enum class Direction { Clockwise, CounterClockwise };
 
     /// Chevron slots are numbered clockwise from the top one (slot 0, the master chevron).
     static constexpr int ChevronCount = 9;
@@ -27,6 +28,17 @@ public:
 
     /// Angle of the symbol ring in degrees, clockwise.
     [[nodiscard]] float ringAngle() const { return m_ringAngle; }
+
+    // --- Symbol ring ------------------------------------------------------------
+    /// Turns the symbol ring until `glyph` sits under the master chevron, with an
+    /// acceleration and a deceleration. Does nothing if it is already there.
+    void rotateToGlyph(int glyph, Direction direction);
+    /// Turns the ring by a number of glyph positions (positive: clockwise).
+    void rotateBy(int glyphs);
+    void stopRotation();
+    [[nodiscard]] bool isRotating() const { return m_rotating; }
+    /// Glyph currently closest to the master chevron.
+    [[nodiscard]] int glyphAtTop() const;
 
     // --- Chevrons -------------------------------------------------------------
     /// Slot lit for the `symbolIndex`-th symbol (0-based) of an address of
@@ -55,12 +67,19 @@ private:
     void buildChevronHousings();
     void buildLamps();
     [[nodiscard]] float lampLight(int slot) const;
+    void startRotation(float deltaDegrees);
 
     [[nodiscard]] sf::Vector2f at(float angle, float radial, float tangential = 0.f) const;
 
     sf::Vector2f m_center;
     float m_radius = 300.f;
     float m_ringAngle = 0.f;
+
+    bool m_rotating = false;
+    float m_rotationFrom = 0.f;
+    float m_rotationDelta = 0.f;
+    float m_rotationTime = 0.f;
+    float m_rotationDuration = 0.f;
 
     sf::VertexArray m_outer{sf::PrimitiveType::Triangles};
     sf::VertexArray m_symbols{sf::PrimitiveType::Triangles}; // centred on (0, 0), rotated at draw

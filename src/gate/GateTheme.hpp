@@ -17,6 +17,7 @@ inline constexpr sf::Color LampOff{78, 36, 12};
 inline constexpr sf::Color LampOn{255, 150, 40};
 inline constexpr sf::Color LampCore{255, 230, 170};
 inline constexpr sf::Color LampGlow{255, 120, 20, 190};
+inline constexpr sf::Color GlyphActive{255, 170, 60};
 } // namespace colors
 
 namespace geometry {
@@ -30,6 +31,9 @@ inline constexpr float HorizonRadius = 0.635f;
 inline constexpr float GlyphStroke = 0.0085f;
 /// Duration of a chevron engage sequence, in seconds.
 inline constexpr float EngageDuration = 0.9f;
+/// Rotation timing: fixed part plus time per degree travelled.
+inline constexpr float RotationBaseTime = 0.5f;
+inline constexpr float RotationDegreesPerSecond = 110.f;
 /// Extent of the chevrons beyond the outer ring, for layout.
 inline constexpr float ChevronExtent = 1.08f;
 } // namespace geometry

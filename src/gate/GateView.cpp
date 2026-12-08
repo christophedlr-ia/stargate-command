@@ -25,6 +25,15 @@ float lighting(float angle)
     return std::cos(angle - toRadians(-45.f));
 }
 
+constexpr float GlyphStep = 360.f / static_cast<float>(GlyphCount);
+
+/// Wraps an angle in degrees to [0, 360).
+float wrap(float degrees)
+{
+    degrees = std::fmod(degrees, 360.f);
+    return degrees < 0.f ? degrees + 360.f : degrees;
+}
+
 } // namespace
 
 GateView::GateView()
@@ -170,6 +179,49 @@ void GateView::buildChevronHousings()
     }
 }
 
+void GateView::rotateToGlyph(int glyph, Direction direction)
+{
+    assert(glyph >= 0 && glyph < GlyphCount);
+    // Glyph i sits at i * step on the ring: it is at the top when the ring angle is -i * step.
+    const float target = -static_cast<float>(glyph) * GlyphStep;
+    float delta = wrap(target - m_ringAngle);
+    if (delta > 359.9f)
+        delta = 0.f;
+    if (direction == Direction::CounterClockwise && delta > 0.f)
+        delta -= 360.f;
+    startRotation(delta);
+}
+
+void GateView::rotateBy(int glyphs)
+{
+    startRotation(static_cast<float>(glyphs) * GlyphStep);
+}
+
+void GateView::startRotation(float deltaDegrees)
+{
+    if (std::abs(deltaDegrees) < 0.01f) {
+        m_rotating = false;
+        return;
+    }
+    m_rotating = true;
+    m_rotationFrom = m_ringAngle;
+    m_rotationDelta = deltaDegrees;
+    m_rotationTime = 0.f;
+    m_rotationDuration = geometry::RotationBaseTime
+                         + std::abs(deltaDegrees) / geometry::RotationDegreesPerSecond;
+}
+
+void GateView::stopRotation()
+{
+    m_rotating = false;
+}
+
+int GateView::glyphAtTop() const
+{
+    const int index = static_cast<int>(std::lround(wrap(-m_ringAngle) / GlyphStep));
+    return index % GlyphCount;
+}
+
 int GateView::chevronSlot(int symbolIndex, int addressLength)
 {
     // Order in which the chevrons light: right side, left side, then the bottom pair.
@@ -232,6 +284,19 @@ void GateView::buildLamps()
     m_lamps.clear();
     m_glows.clear();
 
+    // The glyph under the master chevron glows while it is being encoded.
+    if (m_masterTime >= 0.f) {
+        const float strength = std::sin(m_masterTime / geometry::EngageDuration * Pi);
+        const int glyph = glyphAtTop();
+        const float a = toRadians(static_cast<float>(glyph) * GlyphStep + m_ringAngle);
+        const float glyphRadius = (geometry::TrackInner + geometry::TrackOuter) / 2.f * m_radius;
+        const float glyphSize = (geometry::TrackOuter - geometry::TrackInner) * 0.36f * m_radius;
+        const sf::Vector2f position = polar(m_center, a, glyphRadius);
+        appendGlow(m_glows, position, glyphSize * 1.6f, withAlpha(colors::LampGlow, 0.5f * strength));
+        appendGlyph(m_lamps, glyph, position, glyphSize, a, m_radius * geometry::GlyphStroke,
+                    lerp(colors::Glyph, colors::GlyphActive, strength));
+    }
+
     for (int slot = 0; slot < ChevronCount; ++slot) {
         const float a = toRadians(static_cast<float>(slot) * SlotStep);
         const float light = lampLight(slot);
@@ -264,6 +329,17 @@ void GateView::buildLamps()
 
 void GateView::update(float dt)
 {
+    if (m_rotating) {
+        m_rotationTime = std::min(m_rotationTime + dt, m_rotationDuration);
+        const float p = m_rotationTime / m_rotationDuration;
+        const float eased = 0.5f - 0.5f * std::cos(p * Pi); // accelerate, then decelerate
+        m_ringAngle = m_rotationFrom + m_rotationDelta * eased;
+        if (m_rotationTime >= m_rotationDuration) {
+            m_ringAngle = wrap(m_rotationFrom + m_rotationDelta);
+            m_rotating = false;
+        }
+    }
+
     for (auto& chevron : m_chevrons) {
         if (chevron.state != ChevronState::Engaging)
             continue;
