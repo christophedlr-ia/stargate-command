@@ -2,8 +2,10 @@
 
 #include "core/Scene.hpp"
 #include "dial/Address.hpp"
+#include "dial/AddressBook.hpp"
 #include "dial/Dialer.hpp"
 #include "gate/GateView.hpp"
+#include "scenes/DestinationDialog.hpp"
 #include "ui/AddressDisplay.hpp"
 #include "ui/Button.hpp"
 #include "ui/DhdWidget.hpp"
@@ -35,6 +37,11 @@ private:
     void notAvailable(const std::string& module, const std::string& feature);
 
     // Manual dialing
+    void selectEntry(std::optional<std::size_t> entry);
+    void addEntry();
+    void editEntry();
+    void deleteEntry();
+    void saveBook();
     void setComposeMode(bool compose);
     void onGlyph(int glyph);
     void onDial();
@@ -55,18 +62,26 @@ private:
     ui::Panel m_destinationPanel;
     ui::TextField m_search;
     ui::ListBox m_destinations;
+    ui::Button m_dialEntryButton;
+    ui::Button m_addEntryButton;
+    ui::Button m_editEntryButton;
+    ui::Button m_deleteEntryButton;
+    DestinationDialog m_dialog;
     ui::Panel m_composePanel;
     ui::DhdWidget m_dhd;
     ui::Button m_eraseButton;
     ui::Button m_abortButton;
     ui::StatusBar m_statusBar;
     std::vector<std::unique_ptr<ui::Button>> m_commands;
-    ui::Button* m_composeButton = nullptr;
 
     /// Widgets receiving events, in priority order.
     std::vector<ui::Widget*> m_widgets;
 
-    std::vector<std::size_t> m_filtered; // indices into dial::destinations()
+    dial::AddressBook m_book;
+    std::vector<std::size_t> m_filtered;       // book indices of the listed rows
+    std::optional<std::size_t> m_selectedEntry; // book index
+    std::filesystem::path m_bookPath;
+    float m_deleteConfirm = 0.f; // > 0 while a second click confirms the deletion
 
     dial::Dialer m_dialer;
     dial::Address m_input; // address entered on the DHD

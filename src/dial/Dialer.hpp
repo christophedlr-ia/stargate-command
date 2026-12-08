@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <functional>
+#include <optional>
 #include <string>
 
 namespace sgc::dial {
@@ -33,7 +34,10 @@ public:
     [[nodiscard]] const Address& address() const { return m_address; }
     [[nodiscard]] std::size_t lockedCount() const { return m_locked; }
     /// Destination of the current connection, or nullptr.
-    [[nodiscard]] const Destination* destination() const { return m_destination; }
+    [[nodiscard]] const Destination* destination() const { return m_destination ? &*m_destination : nullptr; }
+
+    /// Finds the gate answering at an address (the gate network by default).
+    void setResolver(std::function<const Destination*(const Address&)> resolver) { m_resolver = std::move(resolver); }
 
     void setOnMessage(std::function<void(const std::string&, Severity)> callback)
     {
@@ -51,7 +55,8 @@ private:
     State m_state = State::Idle;
     Step m_step = Step::Rotate;
     Address m_address;
-    const Destination* m_destination = nullptr;
+    std::optional<Destination> m_destination; // copied: the address book may change meanwhile
+    std::function<const Destination*(const Address&)> m_resolver = findDestination;
     std::size_t m_index = 0;  // symbol being encoded
     std::size_t m_locked = 0; // symbols locked so far
     float m_timer = 0.f;
