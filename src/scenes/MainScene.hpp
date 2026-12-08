@@ -5,7 +5,9 @@
 #include "dial/AddressBook.hpp"
 #include "control/GateController.hpp"
 #include "gate/GateView.hpp"
+#include "control/Diagnostic.hpp"
 #include "scenes/DestinationDialog.hpp"
+#include "scenes/DiagnosticPanel.hpp"
 #include "ui/AddressDisplay.hpp"
 #include "ui/Button.hpp"
 #include "ui/DhdWidget.hpp"
@@ -14,6 +16,7 @@
 #include "ui/StatusBar.hpp"
 #include "ui/TextField.hpp"
 
+#include <random>
 #include <memory>
 #include <string>
 #include <vector>
@@ -43,7 +46,9 @@ private:
     void deleteEntry();
     void saveBook();
     void scheduleArrival();
-    void setComposeMode(bool compose);
+    enum class SidePanel { Book, Compose, Diagnostic };
+    void setSidePanel(SidePanel panel);
+    void scheduleFault();
     void onGlyph(int glyph);
     void onDial();
     void onErase();
@@ -84,9 +89,14 @@ private:
     std::filesystem::path m_bookPath;
     float m_deleteConfirm = 0.f; // > 0 while a second click confirms the deletion
 
+    control::GateSystems m_systems;
     control::GateController m_gateControl;
+    control::Diagnostic m_diagnostic;
+    DiagnosticPanel m_diagnosticPanel;
     dial::Address m_input; // address entered on the DHD
-    bool m_composeMode = false;
+    SidePanel m_sidePanel = SidePanel::Book;
+    float m_nextFault = 0.f; // seconds before the next random fault
+    std::mt19937 m_random{std::random_device{}()};
     float m_errorFlash = 0.f;
     ui::Button* m_irisButton = nullptr;
     float m_nextArrival = 0.f; // seconds before the next unscheduled activation

@@ -70,17 +70,23 @@ MainScene::MainScene(Application& app)
     , m_eraseButton(m_font, ui::utf8("EFFACER"))
     , m_abortButton(m_font, ui::utf8("ABANDON"), ui::Button::Style::Danger)
     , m_statusBar(m_font)
-    , m_gateControl(m_gate)
+    , m_gateControl(m_gate, m_systems)
+    , m_diagnostic(m_gate, m_systems, m_gateControl)
+    , m_diagnosticPanel(m_font, m_diagnostic, m_systems)
 {
-    addCommand("COMPOSER", ui::Button::Style::Accent, [this] { setComposeMode(true); });
-    addCommand("RÉPERTOIRE", ui::Button::Style::Normal, [this] { setComposeMode(false); });
-    addCommand("DIAGNOSTIC", ui::Button::Style::Normal, [this] { notAvailable("Diagnostic", "F5"); });
+    addCommand("COMPOSER", ui::Button::Style::Accent, [this] { setSidePanel(SidePanel::Compose); });
+    addCommand("RÉPERTOIRE", ui::Button::Style::Normal, [this] { setSidePanel(SidePanel::Book); });
+    addCommand("DIAGNOSTIC", ui::Button::Style::Normal, [this] { setSidePanel(SidePanel::Diagnostic); });
     addCommand("TÉLÉMÉTRIE", ui::Button::Style::Normal, [this] { notAvailable("Télémétrie", "F6"); });
     addCommand("PARAMÈTRES", ui::Button::Style::Normal, [this] { notAvailable("Paramètres", "F9"); });
     addCommand("QUITTER", ui::Button::Style::Danger, [this] { this->app().quit(); });
     addCommand("COUPER LE VORTEX", ui::Button::Style::Danger, [this] { m_gateControl.abort(); });
     m_irisButton = &addCommand("FERMER L'IRIS", ui::Button::Style::Normal, [this] {
         auto& iris = m_gate.iris();
+        if (m_systems.hasFault(control::GateSystems::System::Iris)) {
+            m_statusBar.setMessage(ui::utf8("L'iris ne répond pas"), ui::StatusBar::Level::Error);
+            return;
+        }
         iris.toggle();
         m_statusBar.setMessage(ui::utf8(iris.isClosedOrClosing() ? "Fermeture de l'iris" : "Ouverture de l'iris"),
                                ui::StatusBar::Level::Info);
@@ -126,6 +132,9 @@ MainScene::MainScene(Application& app)
         }
     });
     m_abortButton.setOnClick([this] { m_gateControl.abort(); });
+    m_diagnostic.setOnMessage([this](const std::string& text, control::GateController::Severity severity) {
+        m_statusBar.setMessage(ui::utf8(text), toLevel(severity));
+    });
     m_gateControl.setOnMessage([this](const std::string& text, control::GateController::Severity severity) {
         m_statusBar.setMessage(ui::utf8(text), toLevel(severity));
     });
@@ -135,6 +144,7 @@ MainScene::MainScene(Application& app)
         m_gateControl.setTimeScale(static_cast<float>(std::atof(scale)));
 
     scheduleArrival();
+    scheduleFault();
 
     m_widgets = {&m_search, &m_destinations, &m_dialEntryButton, &m_addEntryButton, &m_editEntryButton, &m_deleteEntryButton, &m_dhd, &m_eraseButton, &m_abortButton};
     for (auto& button : m_commands)
@@ -142,7 +152,7 @@ MainScene::MainScene(Application& app)
 
     layout();
     refreshDestinations();
-    setComposeMode(false);
+    setSidePanel(SidePanel::Book);
     syncDialingWidgets();
     updateGateState();
     m_statusBar.setMessage(ui::utf8("Système en ligne. Bienvenue au SGC."), ui::StatusBar::Level::Success);
@@ -201,6 +211,7 @@ void MainScene::layout()
                                    {bookButtonWidth, ButtonHeight}});
 
     m_composePanel.setBounds(sideBounds);
+    m_diagnosticPanel.setBounds(sideBounds);
     const auto composeArea = m_composePanel.contentArea();
     const float buttonsY = composeArea.position.y + composeArea.size.y - ButtonHeight;
     const float dhdHeight = composeArea.size.y - ButtonHeight - KeyHelpHeight - Gap;
@@ -266,8 +277,12 @@ void MainScene::selectEntry(std::optional<std::size_t> entry)
 void MainScene::scheduleArrival()
 {
     // Unscheduled activations happen every 3 to 8 minutes of idle time.
-    static std::mt19937 random{std::random_device{}()};
-    m_nextArrival = std::uniform_real_distribution<float>(180.f, 480.f)(random);
+    m_nextArrival = std::uniform_real_distribution<float>(180.f, 480.f)(m_random);
+}
+
+void MainScene::scheduleFault()
+{
+    m_nextFault = std::uniform_real_distribution<float>(900.f, 2400.f)(m_random);
 }
 
 void MainScene::saveBook()
@@ -331,15 +346,17 @@ void MainScene::deleteEntry()
     m_statusBar.setMessage(ui::utf8("Destination supprimée : " + name), ui::StatusBar::Level::Success);
 }
 
-void MainScene::setComposeMode(bool compose)
+void MainScene::setSidePanel(SidePanel panel)
 {
-    m_composeMode = compose;
-    m_search.setVisible(!compose);
-    m_destinations.setVisible(!compose);
-    m_dialEntryButton.setVisible(!compose);
-    m_addEntryButton.setVisible(!compose);
-    m_editEntryButton.setVisible(!compose);
-    m_deleteEntryButton.setVisible(!compose);
+    m_sidePanel = panel;
+    const bool compose = panel == SidePanel::Compose;
+    const bool book = panel == SidePanel::Book;
+    m_search.setVisible(book);
+    m_destinations.setVisible(book);
+    m_dialEntryButton.setVisible(book);
+    m_addEntryButton.setVisible(book);
+    m_editEntryButton.setVisible(book);
+    m_deleteEntryButton.setVisible(book);
     m_dhd.setVisible(compose);
     m_eraseButton.setVisible(compose);
     m_abortButton.setVisible(compose);
@@ -413,6 +430,8 @@ void MainScene::syncDialingWidgets()
     else if (const auto* destination = m_gateControl.destination();
         destination && m_gateControl.state() == control::GateController::State::Connected)
         caption = "VERS " + destination->name;
+    else if (m_gateControl.state() == control::GateController::State::Maintenance)
+        caption = "MAINTENANCE";
     else if (!idle)
         caption = "NUMÉROTATION";
     m_addressDisplay.setCaption(ui::utf8(caption));
@@ -466,6 +485,16 @@ void MainScene::handleEvent(const sf::Event& event)
             return;
     }
 
+    if (m_sidePanel == SidePanel::Diagnostic)
+        m_diagnosticPanel.handleEvent(event);
+
+    // F3 injects a random fault (hidden until a diagnostic).
+    if (const auto* key = event.getIf<sf::Event::KeyPressed>(); key && key->code == sf::Keyboard::Key::F3) {
+        if (m_systems.injectRandom(m_random))
+            m_statusBar.setMessage(ui::utf8("Panne simulée injectée"), ui::StatusBar::Level::Warning);
+        return;
+    }
+
     // F2 simulates an unscheduled incoming activation.
     if (const auto* key = event.getIf<sf::Event::KeyPressed>(); key && key->code == sf::Keyboard::Key::F2) {
         m_gateControl.incoming();
@@ -480,6 +509,15 @@ void MainScene::handleEvent(const sf::Event& event)
 void MainScene::update(float dt)
 {
     m_errorFlash = std::max(0.f, m_errorFlash - dt);
+    m_diagnostic.update(dt);
+    if (m_sidePanel == SidePanel::Diagnostic)
+        m_diagnosticPanel.update(dt);
+    // Random wear: a hidden fault every 15 to 40 minutes.
+    m_nextFault -= dt * m_gateControl.timeScale();
+    if (m_nextFault <= 0.f) {
+        m_systems.injectRandom(m_random);
+        scheduleFault();
+    }
     if (m_gateControl.isIdle()) {
         m_nextArrival -= dt * m_gateControl.timeScale();
         if (m_nextArrival <= 0.f) {
@@ -516,7 +554,9 @@ void MainScene::draw(sf::RenderTarget& target) const
     }
 
     m_commandPanel.draw(target);
-    if (m_composeMode) {
+    if (m_sidePanel == SidePanel::Diagnostic) {
+        m_diagnosticPanel.draw(target);
+    } else if (m_sidePanel == SidePanel::Compose) {
         m_composePanel.draw(target);
         const auto area = m_composePanel.contentArea();
         ui::drawText(target, m_font,
