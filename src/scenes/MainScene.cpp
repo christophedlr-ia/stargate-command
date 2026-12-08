@@ -73,11 +73,13 @@ MainScene::MainScene(Application& app)
     , m_gateControl(m_gate, m_systems)
     , m_diagnostic(m_gate, m_systems, m_gateControl)
     , m_diagnosticPanel(m_font, m_diagnostic, m_systems)
+    , m_telemetry(m_gateControl, m_systems, m_gate)
+    , m_telemetryPanel(m_font, m_telemetry)
 {
     addCommand("COMPOSER", ui::Button::Style::Accent, [this] { setSidePanel(SidePanel::Compose); });
     addCommand("RÉPERTOIRE", ui::Button::Style::Normal, [this] { setSidePanel(SidePanel::Book); });
     addCommand("DIAGNOSTIC", ui::Button::Style::Normal, [this] { setSidePanel(SidePanel::Diagnostic); });
-    addCommand("TÉLÉMÉTRIE", ui::Button::Style::Normal, [this] { notAvailable("Télémétrie", "F6"); });
+    addCommand("TÉLÉMÉTRIE", ui::Button::Style::Normal, [this] { setSidePanel(SidePanel::Telemetry); });
     addCommand("PARAMÈTRES", ui::Button::Style::Normal, [this] { notAvailable("Paramètres", "F9"); });
     addCommand("QUITTER", ui::Button::Style::Danger, [this] { this->app().quit(); });
     addCommand("COUPER LE VORTEX", ui::Button::Style::Danger, [this] { m_gateControl.abort(); });
@@ -212,6 +214,7 @@ void MainScene::layout()
 
     m_composePanel.setBounds(sideBounds);
     m_diagnosticPanel.setBounds(sideBounds);
+    m_telemetryPanel.setBounds(sideBounds);
     const auto composeArea = m_composePanel.contentArea();
     const float buttonsY = composeArea.position.y + composeArea.size.y - ButtonHeight;
     const float dhdHeight = composeArea.size.y - ButtonHeight - KeyHelpHeight - Gap;
@@ -510,6 +513,7 @@ void MainScene::update(float dt)
 {
     m_errorFlash = std::max(0.f, m_errorFlash - dt);
     m_diagnostic.update(dt);
+    m_telemetry.update(dt);
     if (m_sidePanel == SidePanel::Diagnostic)
         m_diagnosticPanel.update(dt);
     // Random wear: a hidden fault every 15 to 40 minutes.
@@ -554,7 +558,9 @@ void MainScene::draw(sf::RenderTarget& target) const
     }
 
     m_commandPanel.draw(target);
-    if (m_sidePanel == SidePanel::Diagnostic) {
+    if (m_sidePanel == SidePanel::Telemetry) {
+        m_telemetryPanel.draw(target);
+    } else if (m_sidePanel == SidePanel::Diagnostic) {
         m_diagnosticPanel.draw(target);
     } else if (m_sidePanel == SidePanel::Compose) {
         m_composePanel.draw(target);

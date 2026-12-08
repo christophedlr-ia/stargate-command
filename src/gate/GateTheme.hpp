@@ -28,6 +28,7 @@ inline constexpr float TrackOuter = 0.86f;
 inline constexpr float TrackInner = 0.695f;
 inline constexpr float RimFace = 0.675f;
 inline constexpr float HorizonRadius = 0.635f;
+inline constexpr float IrisRadius = 0.662f;
 inline constexpr float GlyphStroke = 0.0085f;
 /// Duration of a chevron engage sequence, in seconds.
 inline constexpr float EngageDuration = 0.9f;

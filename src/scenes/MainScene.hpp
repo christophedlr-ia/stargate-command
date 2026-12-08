@@ -8,6 +8,7 @@
 #include "control/Diagnostic.hpp"
 #include "scenes/DestinationDialog.hpp"
 #include "scenes/DiagnosticPanel.hpp"
+#include "scenes/TelemetryPanel.hpp"
 #include "ui/AddressDisplay.hpp"
 #include "ui/Button.hpp"
 #include "ui/DhdWidget.hpp"
@@ -46,7 +47,7 @@ private:
     void deleteEntry();
     void saveBook();
     void scheduleArrival();
-    enum class SidePanel { Book, Compose, Diagnostic };
+    enum class SidePanel { Book, Compose, Diagnostic, Telemetry };
     void setSidePanel(SidePanel panel);
     void scheduleFault();
     void onGlyph(int glyph);
@@ -93,6 +94,8 @@ private:
     control::GateController m_gateControl;
     control::Diagnostic m_diagnostic;
     DiagnosticPanel m_diagnosticPanel;
+    control::Telemetry m_telemetry;
+    TelemetryPanel m_telemetryPanel;
     dial::Address m_input; // address entered on the DHD
     SidePanel m_sidePanel = SidePanel::Book;
     float m_nextFault = 0.f; // seconds before the next random fault

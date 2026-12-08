@@ -46,7 +46,8 @@ void GateView::setGeometry(sf::Vector2f center, float radius)
     m_center = center;
     m_radius = radius;
     m_horizon.setGeometry(center, geometry::HorizonRadius * radius);
-    m_iris.setGeometry(center, geometry::HorizonRadius * radius);
+    // Slightly wider than the horizon so its rippling edge stays hidden.
+    m_iris.setGeometry(center, geometry::IrisRadius * radius);
     rebuild();
 }
 
