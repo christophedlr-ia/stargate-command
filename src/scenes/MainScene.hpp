@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/Scene.hpp"
+#include "gate/GateView.hpp"
 #include "ui/Button.hpp"
 #include "ui/ListBox.hpp"
 #include "ui/Panel.hpp"
@@ -35,11 +36,11 @@ private:
 
     void drawBackground(sf::RenderTarget& target) const;
     void drawHeader(sf::RenderTarget& target) const;
-    void drawGatePlaceholder(sf::RenderTarget& target) const;
 
     const sf::Font& m_font;
 
     ui::Panel m_gatePanel;
+    gate::GateView m_gate;
     ui::Panel m_commandPanel;
     ui::Panel m_destinationPanel;
     ui::TextField m_search;
@@ -52,7 +53,6 @@ private:
 
     std::vector<Destination> m_allDestinations;
     std::vector<std::size_t> m_filtered; // indices into m_allDestinations
-    float m_time = 0.f;
 };
 
 } // namespace sgc
