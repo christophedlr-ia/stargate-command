@@ -1,6 +1,7 @@
 #include "scenes/MainScene.hpp"
 
 #include "core/Application.hpp"
+#include "core/TextUtil.hpp"
 #include "dial/GateNetwork.hpp"
 #include "gate/GateTheme.hpp"
 #include "gate/Glyphs.hpp"
@@ -11,7 +12,6 @@
 #include <SFML/Graphics/VertexArray.hpp>
 
 #include <algorithm>
-#include <cctype>
 
 namespace sgc {
 
@@ -29,19 +29,6 @@ constexpr float Gap = 12.f;
 constexpr float AddressHeight = 56.f; // address slots under the gate
 constexpr float KeyHelpHeight = 22.f;
 constexpr float ErrorFlashDuration = 1.2f;
-
-std::string lowerAscii(std::string text)
-{
-    std::ranges::transform(text, text.begin(),
-                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    return text;
-}
-
-std::string toStd(const sf::String& text)
-{
-    const auto bytes = text.toUtf8();
-    return {bytes.begin(), bytes.end()};
-}
 
 ui::StatusBar::Level toLevel(dial::Dialer::Severity severity)
 {
@@ -190,20 +177,29 @@ void MainScene::layout()
 
 void MainScene::refreshDestinations()
 {
-    const std::string query = lowerAscii(toStd(m_search.text()));
+    const std::u32string query = foldForSearch(m_search.text());
     const auto& all = m_book.entries();
 
     m_filtered.clear();
     std::vector<ui::ListBox::Item> items;
     for (std::size_t i = 0; i < all.size(); ++i) {
         const auto& d = all[i];
-        if (!query.empty() && lowerAscii(d.name).find(query) == std::string::npos
-            && lowerAscii(d.designation).find(query) == std::string::npos)
+        if (!query.empty() && !containsFolded(d.name, query) && !containsFolded(d.designation, query))
             continue;
         m_filtered.push_back(i);
         items.push_back({ui::utf8(d.name), ui::utf8(d.designation)});
     }
     m_destinations.setItems(std::move(items));
+
+    // The selection follows the destination, not the row (#28): kept if it is
+    // still listed, cleared otherwise.
+    std::optional<std::size_t> row;
+    if (m_selectedEntry) {
+        const auto it = std::ranges::find(m_filtered, *m_selectedEntry);
+        if (it != m_filtered.end())
+            row = static_cast<std::size_t>(it - m_filtered.begin());
+    }
+    m_destinations.setSelected(row);
 }
 
 void MainScene::notAvailable(const std::string& module, const std::string& feature)
