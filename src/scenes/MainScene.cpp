@@ -66,36 +66,37 @@ MainScene::MainScene(Application& app)
     , m_gatePanel(m_font, ui::utf8("PORTE DES ÉTOILES"))
     , m_addressDisplay(m_font)
     , m_commandPanel(m_font, ui::utf8("COMMANDES"))
-    , m_destinationPanel(m_font, ui::utf8("DESTINATIONS"))
+    , m_destinationPanel(m_font, ui::utf8("RÉPERTOIRE DES ADRESSES"))
     , m_search(m_font, ui::utf8("Rechercher une destination..."))
     , m_destinations(m_font)
+    , m_dialEntryButton(m_font, ui::utf8("NUMÉROTER"), ui::Button::Style::Accent)
     , m_composePanel(m_font, ui::utf8("COMPOSITION MANUELLE"))
     , m_eraseButton(m_font, ui::utf8("EFFACER"))
     , m_abortButton(m_font, ui::utf8("ABANDON"), ui::Button::Style::Danger)
     , m_statusBar(m_font)
     , m_dialer(m_gate)
 {
-    m_composeButton = &addCommand("COMPOSER", ui::Button::Style::Accent,
-                                  [this] { setComposeMode(!m_composeMode); });
-    addCommand("RÉPERTOIRE", ui::Button::Style::Normal, [this] { notAvailable("Répertoire", "F3"); });
+    addCommand("COMPOSER", ui::Button::Style::Accent, [this] { setComposeMode(true); });
+    addCommand("RÉPERTOIRE", ui::Button::Style::Normal, [this] { setComposeMode(false); });
     addCommand("DIAGNOSTIC", ui::Button::Style::Normal, [this] { notAvailable("Diagnostic", "F5"); });
     addCommand("TÉLÉMÉTRIE", ui::Button::Style::Normal, [this] { notAvailable("Télémétrie", "F6"); });
     addCommand("PARAMÈTRES", ui::Button::Style::Normal, [this] { notAvailable("Paramètres", "F9"); });
     addCommand("QUITTER", ui::Button::Style::Danger, [this] { this->app().quit(); });
 
-    // Destination list (provisional until the address book, F3).
+    // Address book.
     m_search.setMaxLength(32);
     m_search.setOnChange([this](const sf::String&) { refreshDestinations(); });
     m_destinations.setEmptyText(ui::utf8("Aucune destination"));
-    m_destinations.setOnSelect([this](std::size_t row) {
-        const auto& d = dial::destinations()[m_filtered[row]];
-        m_statusBar.setMessage(ui::utf8("Destination sélectionnée : " + d.name + " (" + d.designation + ")"));
-    });
+    m_destinations.setOnSelect([this](std::size_t row) { selectEntry(m_filtered[row]); });
     m_destinations.setOnActivate([this](std::size_t row) {
-        const auto& d = dial::destinations()[m_filtered[row]];
-        m_statusBar.setMessage(
-            ui::utf8("Numérotation automatique vers " + d.name + " indisponible (F3)"),
-            ui::StatusBar::Level::Warning);
+        selectEntry(m_filtered[row]);
+        onDial();
+    });
+    m_dialEntryButton.setOnClick([this] { onDial(); });
+    m_dialer.setResolver([this](const dial::Address& address) -> const dial::Destination* {
+        if (const auto index = m_book.indexOf(address))
+            return &m_book.at(*index);
+        return dial::findDestination(address);
     });
 
     // Manual dialing.
@@ -114,7 +115,7 @@ MainScene::MainScene(Application& app)
         m_statusBar.setMessage(ui::utf8(text), toLevel(severity));
     });
 
-    m_widgets = {&m_search, &m_destinations, &m_dhd, &m_eraseButton, &m_abortButton};
+    m_widgets = {&m_search, &m_destinations, &m_dialEntryButton, &m_dhd, &m_eraseButton, &m_abortButton};
     for (auto& button : m_commands)
         m_widgets.push_back(button.get());
 
@@ -170,7 +171,9 @@ void MainScene::layout()
     const auto listArea = m_destinationPanel.contentArea();
     m_search.setBounds({listArea.position, {listArea.size.x, SearchHeight}});
     m_destinations.setBounds({{listArea.position.x, listArea.position.y + SearchHeight + Gap},
-                              {listArea.size.x, listArea.size.y - SearchHeight - Gap}});
+                              {listArea.size.x, listArea.size.y - SearchHeight - ButtonHeight - 2.f * Gap}});
+    const float bookButtonsY = listArea.position.y + listArea.size.y - ButtonHeight;
+    m_dialEntryButton.setBounds({{listArea.position.x, bookButtonsY}, {listArea.size.x, ButtonHeight}});
 
     m_composePanel.setBounds(sideBounds);
     const auto composeArea = m_composePanel.contentArea();
@@ -188,7 +191,7 @@ void MainScene::layout()
 void MainScene::refreshDestinations()
 {
     const std::string query = lowerAscii(toStd(m_search.text()));
-    const auto& all = dial::destinations();
+    const auto& all = m_book.entries();
 
     m_filtered.clear();
     std::vector<ui::ListBox::Item> items;
@@ -209,15 +212,30 @@ void MainScene::notAvailable(const std::string& module, const std::string& featu
                            ui::StatusBar::Level::Warning);
 }
 
+void MainScene::selectEntry(std::optional<std::size_t> entry)
+{
+    m_selectedEntry = entry;
+    if (!entry)
+        return;
+    const auto& destination = m_book.at(*entry);
+    if (m_dialer.isIdle()) {
+        // Selecting a destination loads its address, ready to dial or to edit on the DHD.
+        m_input = destination.address;
+        m_errorFlash = 0.f;
+    }
+    m_statusBar.setMessage(ui::utf8("Destination sélectionnée : " + destination.name + " ("
+                                    + destination.designation + ")"));
+}
+
 void MainScene::setComposeMode(bool compose)
 {
     m_composeMode = compose;
     m_search.setVisible(!compose);
     m_destinations.setVisible(!compose);
+    m_dialEntryButton.setVisible(!compose);
     m_dhd.setVisible(compose);
     m_eraseButton.setVisible(compose);
     m_abortButton.setVisible(compose);
-    m_composeButton->setLabel(ui::utf8(compose ? "DESTINATIONS" : "COMPOSER"));
 
     m_search.setFocused(false);
     m_destinations.setFocused(false);
@@ -294,6 +312,7 @@ void MainScene::syncDialingWidgets()
     m_dhd.setDialActive(!idle);
 
     m_eraseButton.setEnabled(idle && !m_input.empty());
+    m_dialEntryButton.setEnabled(idle && dial::isComplete(m_input));
     m_abortButton.setEnabled(!idle && m_dialer.state() != dial::Dialer::State::Closing);
 }
 

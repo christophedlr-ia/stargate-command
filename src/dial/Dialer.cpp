@@ -32,7 +32,8 @@ bool Dialer::dial(const Address& address)
     }
 
     m_address = address;
-    m_destination = findDestination(address);
+    const Destination* destination = m_resolver ? m_resolver(address) : nullptr;
+    m_destination = destination ? std::optional<Destination>(*destination) : std::nullopt;
     m_index = 0;
     m_locked = 0;
     m_step = Step::Rotate;
@@ -69,7 +70,7 @@ void Dialer::finish(const std::string& text, Severity severity)
 {
     m_gate.resetChevrons();
     m_locked = 0;
-    m_destination = nullptr;
+    m_destination.reset();
     m_state = State::Idle;
     message(text, severity);
 }
@@ -125,7 +126,7 @@ void Dialer::updateDialing(float dt)
     case Step::Rotating:
         if (m_gate.isRotating())
             break;
-        if (last && m_destination == nullptr) {
+        if (last && !m_destination) {
             // No gate at the other end: the master chevron engages but cannot lock.
             m_gate.engageMaster();
             m_timer = FailureDelay;

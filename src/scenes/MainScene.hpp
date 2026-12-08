@@ -2,6 +2,7 @@
 
 #include "core/Scene.hpp"
 #include "dial/Address.hpp"
+#include "dial/AddressBook.hpp"
 #include "dial/Dialer.hpp"
 #include "gate/GateView.hpp"
 #include "ui/AddressDisplay.hpp"
@@ -35,6 +36,7 @@ private:
     void notAvailable(const std::string& module, const std::string& feature);
 
     // Manual dialing
+    void selectEntry(std::optional<std::size_t> entry);
     void setComposeMode(bool compose);
     void onGlyph(int glyph);
     void onDial();
@@ -55,18 +57,20 @@ private:
     ui::Panel m_destinationPanel;
     ui::TextField m_search;
     ui::ListBox m_destinations;
+    ui::Button m_dialEntryButton;
     ui::Panel m_composePanel;
     ui::DhdWidget m_dhd;
     ui::Button m_eraseButton;
     ui::Button m_abortButton;
     ui::StatusBar m_statusBar;
     std::vector<std::unique_ptr<ui::Button>> m_commands;
-    ui::Button* m_composeButton = nullptr;
 
     /// Widgets receiving events, in priority order.
     std::vector<ui::Widget*> m_widgets;
 
-    std::vector<std::size_t> m_filtered; // indices into dial::destinations()
+    dial::AddressBook m_book;
+    std::vector<std::size_t> m_filtered;       // book indices of the listed rows
+    std::optional<std::size_t> m_selectedEntry; // book index
 
     dial::Dialer m_dialer;
     dial::Address m_input; // address entered on the DHD

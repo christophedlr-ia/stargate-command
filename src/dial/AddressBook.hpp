@@ -1,0 +1,39 @@
+#pragma once
+
+#include "dial/GateNetwork.hpp"
+
+#include <cstddef>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace sgc::dial {
+
+/// Editable list of known destinations, seeded with the gate network.
+class AddressBook {
+public:
+    AddressBook();
+
+    [[nodiscard]] const std::vector<Destination>& entries() const { return m_entries; }
+    [[nodiscard]] std::size_t size() const { return m_entries.size(); }
+    [[nodiscard]] const Destination& at(std::size_t index) const { return m_entries.at(index); }
+
+    /// Index of the entry with this address, if any.
+    [[nodiscard]] std::optional<std::size_t> indexOf(const Address& address) const;
+
+    /// Checks an entry before adding it (or replacing entry `ignore`): non-empty
+    /// name, valid address not already used by another entry. Returns an error
+    /// message (UTF-8), empty when the entry is acceptable.
+    [[nodiscard]] std::string check(const Destination& entry,
+                                    std::optional<std::size_t> ignore = std::nullopt) const;
+
+    /// Return false and leave the book unchanged when check() fails.
+    bool add(Destination entry);
+    bool replace(std::size_t index, Destination entry);
+    void remove(std::size_t index);
+
+private:
+    std::vector<Destination> m_entries;
+};
+
+} // namespace sgc::dial
