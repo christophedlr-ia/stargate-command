@@ -2,6 +2,7 @@
 
 #include "core/Resources.hpp"
 #include "core/SceneStack.hpp"
+#include "core/Settings.hpp"
 
 #include <SFML/Graphics/RenderWindow.hpp>
 #include <SFML/Graphics/View.hpp>
@@ -26,13 +27,23 @@ public:
     [[nodiscard]] const Resources& resources() const { return m_resources; }
     [[nodiscard]] sf::RenderWindow& window() { return m_window; }
 
+    [[nodiscard]] Settings& settings() { return m_settings; }
+    /// Saves the settings; returns false on failure.
+    bool saveSettings();
+    /// Recreates the window from the display settings at the start of the next
+    /// frame (never in the middle of event handling).
+    void requestDisplayUpdate() { m_displayPending = true; }
+
 private:
     void processEvents();
+    void applyDisplay();
     void updateView();
     [[nodiscard]] sf::Event toLogical(const sf::Event& event) const;
     [[nodiscard]] sf::Vector2i toLogical(sf::Vector2i pixel) const;
 
     Resources m_resources;
+    Settings m_settings;
+    bool m_displayPending = false;
     sf::RenderWindow m_window;
     sf::View m_view;
     SceneStack m_scenes;

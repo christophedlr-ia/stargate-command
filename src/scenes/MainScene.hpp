@@ -12,6 +12,7 @@
 #include "core/EventLog.hpp"
 #include "scenes/DiagnosticPanel.hpp"
 #include "scenes/JournalPanel.hpp"
+#include "scenes/SettingsPanel.hpp"
 #include "scenes/TelemetryPanel.hpp"
 #include "ui/AddressDisplay.hpp"
 #include "ui/Button.hpp"
@@ -51,9 +52,11 @@ private:
     void deleteEntry();
     void saveBook();
     void scheduleArrival();
-    enum class SidePanel { Book, Compose, Diagnostic, Telemetry, Journal };
+    enum class SidePanel { Book, Compose, Diagnostic, Telemetry, Journal, Settings };
     void setSidePanel(SidePanel panel);
     void scheduleFault();
+    void applySettings();
+    void settingsChanged(bool display);
     /// Shows a message in the status bar and records it in the event log.
     void notify(const std::string& text, ui::StatusBar::Level level = ui::StatusBar::Level::Info,
                 const char* source = "SYSTÈME");
@@ -108,6 +111,8 @@ private:
     audio::AudioEngine m_audio;
     audio::GateSounds m_gateSounds;
     JournalPanel m_journalPanel;
+    SettingsPanel m_settingsPanel;
+    bool m_timeScaleForced = false; // SGC_TIME_SCALE overrides the setting
     dial::Address m_input; // address entered on the DHD
     SidePanel m_sidePanel = SidePanel::Book;
     float m_nextFault = 0.f; // seconds before the next random fault

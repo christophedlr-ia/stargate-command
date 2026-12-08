@@ -1,7 +1,8 @@
 #include "dial/AddressBook.hpp"
 
+#include "core/Paths.hpp"
+
 #include <algorithm>
-#include <cstdlib>
 #include <fstream>
 #include <sstream>
 #include <system_error>
@@ -38,19 +39,7 @@ constexpr const char* FileHeader = "# stargate-command address book v1";
 
 std::filesystem::path AddressBook::defaultPath()
 {
-    std::filesystem::path base;
-#ifdef _WIN32
-    if (const char* appData = std::getenv("APPDATA"))
-        base = appData;
-#else
-    if (const char* xdg = std::getenv("XDG_DATA_HOME"); xdg && *xdg)
-        base = xdg;
-    else if (const char* home = std::getenv("HOME"))
-        base = std::filesystem::path(home) / ".local" / "share";
-#endif
-    if (base.empty())
-        base = ".";
-    return base / "stargate-command" / "addresses.txt";
+    return dataDirectory() / "addresses.txt";
 }
 
 bool AddressBook::load(const std::filesystem::path& path)
