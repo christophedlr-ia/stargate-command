@@ -92,10 +92,15 @@ MainScene::MainScene(Application& app)
     // Persistence: start from the saved book when there is one.
     m_bookPath = dial::AddressBook::defaultPath();
     m_book.load(m_bookPath);
+    // Only gates of the internal registry answer (#29); the address book only
+    // provides the name shown for a known address.
     m_dialer.setResolver([this](const dial::Address& address) -> const dial::Destination* {
+        const dial::Destination* gate = dial::findDestination(address);
+        if (!gate)
+            return nullptr;
         if (const auto index = m_book.indexOf(address))
             return &m_book.at(*index);
-        return dial::findDestination(address);
+        return gate;
     });
 
     // Manual dialing.
