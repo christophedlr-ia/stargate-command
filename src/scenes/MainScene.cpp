@@ -12,6 +12,10 @@
 #include <SFML/Graphics/VertexArray.hpp>
 
 #include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <random>
 
 namespace sgc {
 
@@ -22,7 +26,7 @@ constexpr float Margin = 20.f;
 constexpr float HeaderBottom = 64.f;
 constexpr float StatusHeight = 44.f;
 constexpr float SideWidth = 580.f;
-constexpr float CommandHeight = 222.f;
+constexpr float CommandHeight = 280.f;
 constexpr float ButtonHeight = 46.f;
 constexpr float SearchHeight = 40.f;
 constexpr float Gap = 12.f;
@@ -31,16 +35,16 @@ constexpr float KeyHelpHeight = 22.f;
 constexpr float ErrorFlashDuration = 1.2f;
 constexpr float DeleteConfirmDelay = 3.f;
 
-ui::StatusBar::Level toLevel(dial::Dialer::Severity severity)
+ui::StatusBar::Level toLevel(control::GateController::Severity severity)
 {
     switch (severity) {
-    case dial::Dialer::Severity::Success:
+    case control::GateController::Severity::Success:
         return ui::StatusBar::Level::Success;
-    case dial::Dialer::Severity::Warning:
+    case control::GateController::Severity::Warning:
         return ui::StatusBar::Level::Warning;
-    case dial::Dialer::Severity::Error:
+    case control::GateController::Severity::Error:
         return ui::StatusBar::Level::Error;
-    case dial::Dialer::Severity::Info:
+    case control::GateController::Severity::Info:
         break;
     }
     return ui::StatusBar::Level::Info;
@@ -66,7 +70,7 @@ MainScene::MainScene(Application& app)
     , m_eraseButton(m_font, ui::utf8("EFFACER"))
     , m_abortButton(m_font, ui::utf8("ABANDON"), ui::Button::Style::Danger)
     , m_statusBar(m_font)
-    , m_dialer(m_gate)
+    , m_gateControl(m_gate)
 {
     addCommand("COMPOSER", ui::Button::Style::Accent, [this] { setComposeMode(true); });
     addCommand("RÉPERTOIRE", ui::Button::Style::Normal, [this] { setComposeMode(false); });
@@ -74,6 +78,13 @@ MainScene::MainScene(Application& app)
     addCommand("TÉLÉMÉTRIE", ui::Button::Style::Normal, [this] { notAvailable("Télémétrie", "F6"); });
     addCommand("PARAMÈTRES", ui::Button::Style::Normal, [this] { notAvailable("Paramètres", "F9"); });
     addCommand("QUITTER", ui::Button::Style::Danger, [this] { this->app().quit(); });
+    addCommand("COUPER LE VORTEX", ui::Button::Style::Danger, [this] { m_gateControl.abort(); });
+    m_irisButton = &addCommand("FERMER L'IRIS", ui::Button::Style::Normal, [this] {
+        auto& iris = m_gate.iris();
+        iris.toggle();
+        m_statusBar.setMessage(ui::utf8(iris.isClosedOrClosing() ? "Fermeture de l'iris" : "Ouverture de l'iris"),
+                               ui::StatusBar::Level::Info);
+    });
 
     // Address book.
     m_search.setMaxLength(32);
@@ -92,27 +103,38 @@ MainScene::MainScene(Application& app)
     // Persistence: start from the saved book when there is one.
     m_bookPath = dial::AddressBook::defaultPath();
     m_book.load(m_bookPath);
-    m_dialer.setResolver([this](const dial::Address& address) -> const dial::Destination* {
+    // Only gates of the internal registry answer (#29); the address book only
+    // provides the name shown for a known address.
+    m_gateControl.setResolver([this](const dial::Address& address) -> const dial::Destination* {
+        const dial::Destination* gate = dial::findDestination(address);
+        if (!gate)
+            return nullptr;
         if (const auto index = m_book.indexOf(address))
             return &m_book.at(*index);
-        return dial::findDestination(address);
+        return gate;
     });
 
     // Manual dialing.
     m_dhd.setOnGlyph([this](int glyph) { onGlyph(glyph); });
     m_dhd.setOnDial([this] { onDial(); });
     m_dhd.setOnErase([this] { onErase(); });
-    m_dhd.setOnAbort([this] { m_dialer.abort(); });
+    m_dhd.setOnAbort([this] { m_gateControl.abort(); });
     m_eraseButton.setOnClick([this] {
-        if (m_dialer.isIdle()) {
+        if (m_gateControl.isIdle()) {
             m_input.clear();
             m_statusBar.setMessage(ui::utf8("Adresse effacée"));
         }
     });
-    m_abortButton.setOnClick([this] { m_dialer.abort(); });
-    m_dialer.setOnMessage([this](const std::string& text, dial::Dialer::Severity severity) {
+    m_abortButton.setOnClick([this] { m_gateControl.abort(); });
+    m_gateControl.setOnMessage([this](const std::string& text, control::GateController::Severity severity) {
         m_statusBar.setMessage(ui::utf8(text), toLevel(severity));
     });
+
+    // SGC_TIME_SCALE speeds up simulated durations, for testing.
+    if (const char* scale = std::getenv("SGC_TIME_SCALE"))
+        m_gateControl.setTimeScale(static_cast<float>(std::atof(scale)));
+
+    scheduleArrival();
 
     m_widgets = {&m_search, &m_destinations, &m_dialEntryButton, &m_addEntryButton, &m_editEntryButton, &m_deleteEntryButton, &m_dhd, &m_eraseButton, &m_abortButton};
     for (auto& button : m_commands)
@@ -232,13 +254,20 @@ void MainScene::selectEntry(std::optional<std::size_t> entry)
     if (!entry)
         return;
     const auto& destination = m_book.at(*entry);
-    if (m_dialer.isIdle()) {
+    if (m_gateControl.isIdle()) {
         // Selecting a destination loads its address, ready to dial or to edit on the DHD.
         m_input = destination.address;
         m_errorFlash = 0.f;
     }
     m_statusBar.setMessage(ui::utf8("Destination sélectionnée : " + destination.name + " ("
                                     + destination.designation + ")"));
+}
+
+void MainScene::scheduleArrival()
+{
+    // Unscheduled activations happen every 3 to 8 minutes of idle time.
+    static std::mt19937 random{std::random_device{}()};
+    m_nextArrival = std::uniform_real_distribution<float>(180.f, 480.f)(random);
 }
 
 void MainScene::saveBook()
@@ -328,7 +357,7 @@ void MainScene::rejectInput(const std::string& reason)
 
 void MainScene::onGlyph(int glyph)
 {
-    if (!m_dialer.isIdle()) {
+    if (!m_gateControl.isIdle()) {
         rejectInput("Porte en service : utiliser ABANDON pour interrompre");
         return;
     }
@@ -347,7 +376,7 @@ void MainScene::onGlyph(int glyph)
 
 void MainScene::onErase()
 {
-    if (m_dialer.isIdle() && !m_input.empty()) {
+    if (m_gateControl.isIdle() && !m_input.empty()) {
         m_input.pop_back();
         m_errorFlash = 0.f;
     }
@@ -355,7 +384,7 @@ void MainScene::onErase()
 
 void MainScene::onDial()
 {
-    if (!m_dialer.isIdle()) {
+    if (!m_gateControl.isIdle()) {
         rejectInput("Porte en service : utiliser ABANDON pour interrompre");
         return;
     }
@@ -363,21 +392,26 @@ void MainScene::onDial()
         rejectInput(dial::describe(error));
         return;
     }
-    m_dialer.dial(m_input);
+    m_gateControl.dial(m_input);
 }
 
 void MainScene::syncDialingWidgets()
 {
-    const bool idle = m_dialer.isIdle();
-    const dial::Address& shown = idle ? m_input : m_dialer.address();
+    const bool idle = m_gateControl.isIdle();
+    const bool incoming = m_gateControl.direction() == control::GateController::Direction::Incoming;
+    static const dial::Address Hidden;
+    // The address of a calling gate is unknown.
+    const dial::Address& shown = idle ? m_input : incoming ? Hidden : m_gateControl.address();
 
     m_addressDisplay.setAddress(shown);
-    m_addressDisplay.setLockedCount(m_dialer.lockedCount());
+    m_addressDisplay.setLockedCount(incoming ? 0 : m_gateControl.lockedCount());
     m_addressDisplay.setError(m_errorFlash > 0.f);
 
     std::string caption = "ADRESSE";
-    if (const auto* destination = m_dialer.destination();
-        destination && m_dialer.state() == dial::Dialer::State::Connected)
+    if (incoming && !idle)
+        caption = "ENTRANTE";
+    else if (const auto* destination = m_gateControl.destination();
+        destination && m_gateControl.state() == control::GateController::State::Connected)
         caption = "VERS " + destination->name;
     else if (!idle)
         caption = "NUMÉROTATION";
@@ -394,31 +428,25 @@ void MainScene::syncDialingWidgets()
     m_editEntryButton.setEnabled(m_selectedEntry.has_value());
     m_deleteEntryButton.setEnabled(m_selectedEntry.has_value());
     m_deleteEntryButton.setLabel(ui::utf8(m_deleteConfirm > 0.f ? "CONFIRMER" : "SUPPRIMER"));
-    m_abortButton.setEnabled(!idle && m_dialer.state() != dial::Dialer::State::Closing);
+    m_abortButton.setEnabled(!idle && m_gateControl.state() != control::GateController::State::Closing);
 }
 
 void MainScene::updateGateState()
 {
-    std::string state = "AU REPOS";
-    switch (m_dialer.state()) {
-    case dial::Dialer::State::Idle:
-        break;
-    case dial::Dialer::State::Dialing:
-        state = "NUMÉROTATION";
-        break;
-    case dial::Dialer::State::Failing:
-        state = "ÉCHEC DU VERROUILLAGE";
-        break;
-    case dial::Dialer::State::Connecting:
-        state = "OUVERTURE DU VORTEX";
-        break;
-    case dial::Dialer::State::Connected:
-        state = "VORTEX ÉTABLI";
-        break;
-    case dial::Dialer::State::Closing:
-        state = "FERMETURE";
-        break;
+    m_irisButton->setLabel(ui::utf8(m_gate.iris().isClosedOrClosing() ? "OUVRIR L'IRIS" : "FERMER L'IRIS"));
+    m_connectionText.clear();
+    m_codeText.clear();
+    if (m_gateControl.state() == control::GateController::State::Connected) {
+        const int seconds = static_cast<int>(std::ceil(m_gateControl.remainingTime()));
+        char countdown[16];
+        std::snprintf(countdown, sizeof countdown, "%02d:%02d", seconds / 60, seconds % 60);
+        const bool incoming = m_gateControl.direction() == control::GateController::Direction::Incoming;
+        m_connectionText = ui::utf8(std::string(incoming ? "VORTEX ENTRANT" : "VORTEX SORTANT") + "  " + countdown);
+        if (const auto& code = m_gateControl.receivedCode())
+            m_codeText = ui::utf8("CODE " + code->code + " : " + (code->sender.empty() ? "INCONNU" : code->sender));
     }
+
+    const std::string state = control::GateController::describe(m_gateControl.state(), m_gateControl.direction());
     m_statusBar.setState(ui::utf8("PORTE : " + state));
 }
 
@@ -438,17 +466,30 @@ void MainScene::handleEvent(const sf::Event& event)
             return;
     }
 
+    // F2 simulates an unscheduled incoming activation.
+    if (const auto* key = event.getIf<sf::Event::KeyPressed>(); key && key->code == sf::Keyboard::Key::F2) {
+        m_gateControl.incoming();
+        return;
+    }
+
     // Escape aborts dialing from anywhere.
     if (const auto* key = event.getIf<sf::Event::KeyPressed>(); key && key->code == sf::Keyboard::Key::Escape)
-        m_dialer.abort();
+        m_gateControl.abort();
 }
 
 void MainScene::update(float dt)
 {
     m_errorFlash = std::max(0.f, m_errorFlash - dt);
+    if (m_gateControl.isIdle()) {
+        m_nextArrival -= dt * m_gateControl.timeScale();
+        if (m_nextArrival <= 0.f) {
+            m_gateControl.incoming();
+            scheduleArrival();
+        }
+    }
     m_deleteConfirm = std::max(0.f, m_deleteConfirm - dt);
     m_dialog.update(dt);
-    m_dialer.update(dt);
+    m_gateControl.update(dt);
     m_gate.update(dt);
     syncDialingWidgets();
     updateGateState();
@@ -465,6 +506,14 @@ void MainScene::draw(sf::RenderTarget& target) const
     m_gatePanel.draw(target);
     m_gate.draw(target);
     m_addressDisplay.draw(target);
+    if (!m_connectionText.isEmpty()) {
+        const auto area = m_gatePanel.contentArea();
+        // Top left corner, clear of the gate's top chevron.
+        ui::drawText(target, m_font, m_connectionText, theme::FontNormal, {area.position.x + 4.f, area.position.y + 12.f},
+                     theme::Accent);
+        ui::drawText(target, m_font, m_codeText, theme::FontSmall, {area.position.x + 4.f, area.position.y + 38.f},
+                     theme::TextDim);
+    }
 
     m_commandPanel.draw(target);
     if (m_composeMode) {
