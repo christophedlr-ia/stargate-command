@@ -46,6 +46,7 @@ void GateView::setGeometry(sf::Vector2f center, float radius)
     m_center = center;
     m_radius = radius;
     m_horizon.setGeometry(center, geometry::HorizonRadius * radius);
+    m_iris.setGeometry(center, geometry::HorizonRadius * radius);
     rebuild();
 }
 
@@ -354,6 +355,7 @@ void GateView::update(float dt)
             m_masterTime = -1.f;
     }
     m_horizon.update(dt);
+    m_iris.update(dt);
     buildLamps();
 }
 
@@ -367,6 +369,7 @@ void GateView::draw(sf::RenderTarget& target) const
 
     target.draw(m_rim);
     m_horizon.draw(target);
+    m_iris.draw(target);
     target.draw(m_lamps);
     target.draw(m_glows, sf::RenderStates(sf::BlendAdd));
 }

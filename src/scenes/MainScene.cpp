@@ -78,6 +78,12 @@ MainScene::MainScene(Application& app)
     addCommand("PARAMÈTRES", ui::Button::Style::Normal, [this] { notAvailable("Paramètres", "F9"); });
     addCommand("QUITTER", ui::Button::Style::Danger, [this] { this->app().quit(); });
     addCommand("COUPER LE VORTEX", ui::Button::Style::Danger, [this] { m_gateControl.abort(); });
+    m_irisButton = &addCommand("FERMER L'IRIS", ui::Button::Style::Normal, [this] {
+        auto& iris = m_gate.iris();
+        iris.toggle();
+        m_statusBar.setMessage(ui::utf8(iris.isClosedOrClosing() ? "Fermeture de l'iris" : "Ouverture de l'iris"),
+                               ui::StatusBar::Level::Info);
+    });
 
     // Address book.
     m_search.setMaxLength(32);
@@ -412,6 +418,7 @@ void MainScene::syncDialingWidgets()
 
 void MainScene::updateGateState()
 {
+    m_irisButton->setLabel(ui::utf8(m_gate.iris().isClosedOrClosing() ? "OUVRIR L'IRIS" : "FERMER L'IRIS"));
     m_connectionText.clear();
     if (m_gateControl.state() == control::GateController::State::Connected) {
         const int seconds = static_cast<int>(std::ceil(m_gateControl.remainingTime()));

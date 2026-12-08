@@ -87,6 +87,7 @@ private:
     dial::Address m_input; // address entered on the DHD
     bool m_composeMode = false;
     float m_errorFlash = 0.f;
+    ui::Button* m_irisButton = nullptr;
     sf::String m_connectionText; // direction and countdown shown over the gate
 };
 

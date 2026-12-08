@@ -1,6 +1,7 @@
 #pragma once
 
 #include "gate/EventHorizon.hpp"
+#include "gate/Iris.hpp"
 
 #include <SFML/Graphics/RenderTarget.hpp>
 #include <SFML/Graphics/VertexArray.hpp>
@@ -61,6 +62,8 @@ public:
     // --- Event horizon ----------------------------------------------------------
     [[nodiscard]] EventHorizon& horizon() { return m_horizon; }
     [[nodiscard]] const EventHorizon& horizon() const { return m_horizon; }
+    [[nodiscard]] Iris& iris() { return m_iris; }
+    [[nodiscard]] const Iris& iris() const { return m_iris; }
 
 private:
     struct Chevron {
@@ -96,6 +99,7 @@ private:
     sf::VertexArray m_glows{sf::PrimitiveType::Triangles}; // drawn with additive blending
 
     EventHorizon m_horizon;
+    Iris m_iris;
     std::array<Chevron, ChevronCount> m_chevrons{};
     float m_masterTime = -1.f; // < 0 when the master chevron is at rest
 };
