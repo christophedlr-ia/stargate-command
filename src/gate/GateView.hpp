@@ -50,6 +50,8 @@ public:
     /// Plays the engage sequence: the master chevron moves and lights, then the
     /// chevron of `slot` locks. Engaging slot 0 locks the master itself.
     void engageChevron(int slot);
+    /// Engages the master chevron without locking anything (failed lock).
+    void engageMaster() { m_masterTime = 0.f; }
     void setChevronLocked(int slot, bool locked);
     void resetChevrons();
     [[nodiscard]] ChevronState chevronState(int slot) const;
