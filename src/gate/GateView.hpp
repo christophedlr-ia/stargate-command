@@ -3,12 +3,19 @@
 #include <SFML/Graphics/RenderTarget.hpp>
 #include <SFML/Graphics/VertexArray.hpp>
 
+#include <array>
+
 namespace sgc::gate {
 
 /// Procedural rendering of the gate: outer ring, rotating symbol ring and inner rim.
 /// All dimensions derive from the outer radius given to setGeometry().
 class GateView {
 public:
+    enum class ChevronState { Off, Engaging, Locked };
+
+    /// Chevron slots are numbered clockwise from the top one (slot 0, the master chevron).
+    static constexpr int ChevronCount = 9;
+
     GateView();
 
     void setGeometry(sf::Vector2f center, float radius);
@@ -21,11 +28,33 @@ public:
     /// Angle of the symbol ring in degrees, clockwise.
     [[nodiscard]] float ringAngle() const { return m_ringAngle; }
 
+    // --- Chevrons -------------------------------------------------------------
+    /// Slot lit for the `symbolIndex`-th symbol (0-based) of an address of
+    /// `addressLength` symbols: the last one always locks the master chevron.
+    [[nodiscard]] static int chevronSlot(int symbolIndex, int addressLength);
+
+    /// Plays the engage sequence: the master chevron moves and lights, then the
+    /// chevron of `slot` locks. Engaging slot 0 locks the master itself.
+    void engageChevron(int slot);
+    void setChevronLocked(int slot, bool locked);
+    void resetChevrons();
+    [[nodiscard]] ChevronState chevronState(int slot) const;
+    /// True while an engage sequence is playing.
+    [[nodiscard]] bool isEngaging() const { return m_masterTime >= 0.f; }
+
 private:
+    struct Chevron {
+        ChevronState state = ChevronState::Off;
+        float time = 0.f; // time since the engage sequence started
+    };
+
     void rebuild();
     void buildOuterRing();
     void buildSymbolRing();
     void buildInnerRim();
+    void buildChevronHousings();
+    void buildLamps();
+    [[nodiscard]] float lampLight(int slot) const;
 
     [[nodiscard]] sf::Vector2f at(float angle, float radial, float tangential = 0.f) const;
 
@@ -36,6 +65,11 @@ private:
     sf::VertexArray m_outer{sf::PrimitiveType::Triangles};
     sf::VertexArray m_symbols{sf::PrimitiveType::Triangles}; // centred on (0, 0), rotated at draw
     sf::VertexArray m_rim{sf::PrimitiveType::Triangles};
+    sf::VertexArray m_lamps{sf::PrimitiveType::Triangles};
+    sf::VertexArray m_glows{sf::PrimitiveType::Triangles}; // drawn with additive blending
+
+    std::array<Chevron, ChevronCount> m_chevrons{};
+    float m_masterTime = -1.f; // < 0 when the master chevron is at rest
 };
 
 } // namespace sgc::gate

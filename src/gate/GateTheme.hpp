@@ -12,6 +12,11 @@ inline constexpr sf::Color Track{30, 34, 44};
 inline constexpr sf::Color TrackDivider{58, 64, 78};
 inline constexpr sf::Color Glyph{196, 202, 214};
 inline constexpr sf::Color Void{3, 5, 10};
+inline constexpr sf::Color Housing{120, 112, 100};
+inline constexpr sf::Color LampOff{78, 36, 12};
+inline constexpr sf::Color LampOn{255, 150, 40};
+inline constexpr sf::Color LampCore{255, 230, 170};
+inline constexpr sf::Color LampGlow{255, 120, 20, 190};
 } // namespace colors
 
 namespace geometry {
@@ -23,6 +28,8 @@ inline constexpr float TrackInner = 0.695f;
 inline constexpr float RimFace = 0.675f;
 inline constexpr float HorizonRadius = 0.635f;
 inline constexpr float GlyphStroke = 0.0085f;
+/// Duration of a chevron engage sequence, in seconds.
+inline constexpr float EngageDuration = 0.9f;
 /// Extent of the chevrons beyond the outer ring, for layout.
 inline constexpr float ChevronExtent = 1.08f;
 } // namespace geometry
