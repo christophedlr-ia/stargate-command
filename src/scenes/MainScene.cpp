@@ -12,6 +12,9 @@
 #include <SFML/Graphics/VertexArray.hpp>
 
 #include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
 
 namespace sgc {
 
@@ -22,7 +25,7 @@ constexpr float Margin = 20.f;
 constexpr float HeaderBottom = 64.f;
 constexpr float StatusHeight = 44.f;
 constexpr float SideWidth = 580.f;
-constexpr float CommandHeight = 222.f;
+constexpr float CommandHeight = 280.f;
 constexpr float ButtonHeight = 46.f;
 constexpr float SearchHeight = 40.f;
 constexpr float Gap = 12.f;
@@ -74,6 +77,7 @@ MainScene::MainScene(Application& app)
     addCommand("TÉLÉMÉTRIE", ui::Button::Style::Normal, [this] { notAvailable("Télémétrie", "F6"); });
     addCommand("PARAMÈTRES", ui::Button::Style::Normal, [this] { notAvailable("Paramètres", "F9"); });
     addCommand("QUITTER", ui::Button::Style::Danger, [this] { this->app().quit(); });
+    addCommand("COUPER LE VORTEX", ui::Button::Style::Danger, [this] { m_gateControl.abort(); });
 
     // Address book.
     m_search.setMaxLength(32);
@@ -118,6 +122,10 @@ MainScene::MainScene(Application& app)
     m_gateControl.setOnMessage([this](const std::string& text, control::GateController::Severity severity) {
         m_statusBar.setMessage(ui::utf8(text), toLevel(severity));
     });
+
+    // SGC_TIME_SCALE speeds up simulated durations, for testing.
+    if (const char* scale = std::getenv("SGC_TIME_SCALE"))
+        m_gateControl.setTimeScale(static_cast<float>(std::atof(scale)));
 
     m_widgets = {&m_search, &m_destinations, &m_dialEntryButton, &m_addEntryButton, &m_editEntryButton, &m_deleteEntryButton, &m_dhd, &m_eraseButton, &m_abortButton};
     for (auto& button : m_commands)
@@ -404,6 +412,15 @@ void MainScene::syncDialingWidgets()
 
 void MainScene::updateGateState()
 {
+    m_connectionText.clear();
+    if (m_gateControl.state() == control::GateController::State::Connected) {
+        const int seconds = static_cast<int>(std::ceil(m_gateControl.remainingTime()));
+        char countdown[16];
+        std::snprintf(countdown, sizeof countdown, "%02d:%02d", seconds / 60, seconds % 60);
+        const bool incoming = m_gateControl.direction() == control::GateController::Direction::Incoming;
+        m_connectionText = ui::utf8(std::string(incoming ? "ENTRANT" : "SORTANT") + "   FERMETURE DANS " + countdown);
+    }
+
     const std::string state = control::GateController::describe(m_gateControl.state(), m_gateControl.direction());
     m_statusBar.setState(ui::utf8("PORTE : " + state));
 }
@@ -451,6 +468,11 @@ void MainScene::draw(sf::RenderTarget& target) const
     m_gatePanel.draw(target);
     m_gate.draw(target);
     m_addressDisplay.draw(target);
+    if (!m_connectionText.isEmpty()) {
+        const auto area = m_gatePanel.contentArea();
+        ui::drawText(target, m_font, m_connectionText, theme::FontNormal,
+                     {area.position.x + area.size.x - 4.f, area.position.y + 12.f}, theme::Accent, ui::Align::Right);
+    }
 
     m_commandPanel.draw(target);
     if (m_composeMode) {

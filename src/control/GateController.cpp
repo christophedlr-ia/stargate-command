@@ -126,11 +126,19 @@ void GateController::update(float dt)
         break;
     case State::Opening:
         if (m_gate.horizon().state() == gate::EventHorizon::State::Open) {
+            m_remaining = MaxConnectionTime;
             setState(State::Connected);
             message("Vortex établi avec " + m_destination->name, Severity::Success);
         }
         break;
     case State::Connected:
+        m_remaining -= dt * m_timeScale;
+        if (m_remaining <= 0.f) {
+            m_remaining = 0.f;
+            m_gate.horizon().close();
+            setState(State::Closing);
+            message("Durée maximale de 38 minutes atteinte : fermeture du vortex", Severity::Warning);
+        }
         break;
     case State::Closing:
         if (!m_gate.horizon().isActive())

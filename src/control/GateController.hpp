@@ -21,6 +21,9 @@ public:
     enum class Direction { Outgoing, Incoming };
     enum class Severity { Info, Success, Warning, Error };
 
+    /// A wormhole cannot be maintained longer than 38 minutes.
+    static constexpr float MaxConnectionTime = 38.f * 60.f;
+
     explicit GateController(gate::GateView& gate);
 
     /// Starts dialing out. Returns false (and reports why) if the gate is busy
@@ -38,6 +41,13 @@ public:
     [[nodiscard]] std::size_t lockedCount() const { return m_locked; }
     /// Destination of the current outgoing connection, or nullptr.
     [[nodiscard]] const dial::Destination* destination() const { return m_destination ? &*m_destination : nullptr; }
+
+    /// Seconds left before the wormhole closes by itself (while connected).
+    [[nodiscard]] float remainingTime() const { return m_remaining; }
+
+    /// Speeds up simulated durations (connection limit, arrivals), not animations.
+    void setTimeScale(float scale) { m_timeScale = scale > 0.f ? scale : 1.f; }
+    [[nodiscard]] float timeScale() const { return m_timeScale; }
 
     /// French name of a state (UTF-8), for display.
     [[nodiscard]] static std::string describe(State state, Direction direction);
@@ -67,6 +77,8 @@ private:
     std::size_t m_index = 0;  // symbol being encoded
     std::size_t m_locked = 0; // symbols locked so far
     float m_timer = 0.f;
+    float m_remaining = 0.f;
+    float m_timeScale = 1.f;
 
     std::function<const dial::Destination*(const dial::Address&)> m_resolver = dial::findDestination;
     std::function<void(const std::string&, Severity)> m_onMessage;
