@@ -14,6 +14,7 @@ using Samples = std::vector<std::int16_t>;
 [[nodiscard]] Samples chevronEngage(); // high metallic whine while the chevron moves
 [[nodiscard]] Samples chevronLock();   // sharp metallic latch
 [[nodiscard]] Samples chevronFail();   // clunk that slips and grinds
+[[nodiscard]] Samples ringStop();      // "tung": hammer on a thin titanium plate
 [[nodiscard]] Samples ringRoll();      // seamless loop: ring grinding on its track
 [[nodiscard]] Samples kawoosh();       // event horizon burst
 [[nodiscard]] Samples horizonHum();    // seamless loop: open wormhole

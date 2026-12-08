@@ -29,7 +29,11 @@ int GateSounds::lockedChevrons() const
 
 void GateSounds::update()
 {
-    m_engine.setLoop(Loop::RingRoll, m_gate.isRotating());
+    const bool rotating = m_gate.isRotating();
+    m_engine.setLoop(Loop::RingRoll, rotating);
+    if (!rotating && m_rotating)
+        m_engine.play(Sfx::RingStop);
+    m_rotating = rotating;
 
     // Chevrons, whether dialing or during a diagnostic.
     const bool engaging = m_gate.isEngaging();

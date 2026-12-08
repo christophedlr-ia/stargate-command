@@ -17,6 +17,7 @@ public:
         ChevronEngage,
         ChevronLock,
         ChevronFail,
+        RingStop,
         Kawoosh,
         HorizonClose,
         IrisClose,

@@ -1,6 +1,7 @@
 #include "audio/Synth.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <numbers>
 #include <random>
@@ -188,6 +189,39 @@ Samples chevronLock()
     addThump(b, 0, 240.f, 110.f, 0.1f, 0.45f);
     fadeEdges(b);
     return toSamples(b, 0.85f);
+}
+
+Samples ringStop()
+{
+    // Thin metal plate struck with a hammer: a low fundamental with the
+    // inharmonic modes of a plate, slightly detuned pairs that beat, and a
+    // brief pitch drop as the plate flexes under the blow.
+    const float length = 1.6f;
+    Buffer b(frames(length), 0.f);
+    Noise noise;
+    constexpr float ratios[] = {1.f, 1.59f, 2.14f, 2.65f, 3.16f, 3.65f};
+    constexpr float levels[] = {1.f, 0.55f, 0.4f, 0.25f, 0.15f, 0.1f};
+    constexpr float baseHz = 135.f;
+    std::array<float, 6> phases{};
+    std::array<float, 6> detuned{};
+    for (std::size_t i = 0; i < b.size(); ++i) {
+        const float t = static_cast<float>(i) / Rate;
+        const float bend = 1.f + 0.04f * decay(t, 0.03f);
+        float v = 0.f;
+        for (std::size_t k = 0; k < phases.size(); ++k) {
+            const float hz = baseHz * ratios[k] * bend;
+            phases[k] += Pi2 * hz / Rate;
+            detuned[k] += Pi2 * hz * 1.004f / Rate;
+            const float life = length * 0.45f / (1.f + 0.6f * static_cast<float>(k));
+            v += levels[k] * (std::sin(phases[k]) + 0.5f * std::sin(detuned[k])) * decay(t, life);
+        }
+        b[i] = v * std::min(1.f, t * 2000.f);
+    }
+    // The hammer itself: a short dull knock.
+    addThump(b, 0, 180.f, 90.f, 0.08f, 0.6f);
+    addClick(b, 0, 0.01f, 1200.f, 0.5f, noise);
+    fadeEdges(b);
+    return toSamples(b, 0.6f);
 }
 
 Samples chevronFail()
