@@ -1,6 +1,10 @@
 #include "dial/AddressBook.hpp"
 
 #include <algorithm>
+#include <cstdlib>
+#include <fstream>
+#include <sstream>
+#include <system_error>
 
 namespace sgc::dial {
 
@@ -26,6 +30,82 @@ std::string AddressBook::check(const Destination& entry, std::optional<std::size
     if (const auto existing = indexOf(entry.address); existing && existing != ignore)
         return "Cette adresse est déjà celle de " + m_entries[*existing].name;
     return {};
+}
+
+namespace {
+constexpr const char* FileHeader = "# stargate-command address book v1";
+} // namespace
+
+std::filesystem::path AddressBook::defaultPath()
+{
+    std::filesystem::path base;
+#ifdef _WIN32
+    if (const char* appData = std::getenv("APPDATA"))
+        base = appData;
+#else
+    if (const char* xdg = std::getenv("XDG_DATA_HOME"); xdg && *xdg)
+        base = xdg;
+    else if (const char* home = std::getenv("HOME"))
+        base = std::filesystem::path(home) / ".local" / "share";
+#endif
+    if (base.empty())
+        base = ".";
+    return base / "stargate-command" / "addresses.txt";
+}
+
+bool AddressBook::load(const std::filesystem::path& path)
+{
+    std::ifstream in(path);
+    if (!in)
+        return false;
+
+    // One destination per line: name <TAB> designation <TAB> glyph indices.
+    std::vector<Destination> entries;
+    std::string line;
+    while (std::getline(in, line)) {
+        if (line.empty() || line.front() == '#')
+            continue;
+        const auto tab1 = line.find('\t');
+        const auto tab2 = tab1 == std::string::npos ? tab1 : line.find('\t', tab1 + 1);
+        if (tab2 == std::string::npos)
+            continue;
+
+        Destination entry{line.substr(0, tab1), line.substr(tab1 + 1, tab2 - tab1 - 1), {}};
+        std::istringstream glyphs(line.substr(tab2 + 1));
+        for (int glyph = 0; glyphs >> glyph;)
+            entry.address.push_back(glyph);
+
+        const bool duplicate = std::ranges::find(entries, entry.address, &Destination::address) != entries.end();
+        if (!entry.name.empty() && validate(entry.address) == AddressError::None && !duplicate)
+            entries.push_back(std::move(entry));
+    }
+    m_entries = std::move(entries);
+    return true;
+}
+
+bool AddressBook::save(const std::filesystem::path& path) const
+{
+    std::error_code ec;
+    std::filesystem::create_directories(path.parent_path(), ec);
+
+    // Write to a temporary file first so a failure never corrupts the book.
+    const auto temporary = std::filesystem::path(path).concat(".tmp");
+    {
+        std::ofstream out(temporary, std::ios::trunc);
+        if (!out)
+            return false;
+        out << FileHeader << '\n';
+        for (const auto& entry : m_entries) {
+            out << entry.name << '\t' << entry.designation << '\t';
+            for (std::size_t i = 0; i < entry.address.size(); ++i)
+                out << (i > 0 ? " " : "") << entry.address[i];
+            out << '\n';
+        }
+        if (!out)
+            return false;
+    }
+    std::filesystem::rename(temporary, path, ec);
+    return !ec;
 }
 
 bool AddressBook::add(Destination entry)

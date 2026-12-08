@@ -3,6 +3,7 @@
 #include "dial/GateNetwork.hpp"
 
 #include <cstddef>
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <vector>
@@ -26,6 +27,16 @@ public:
     /// message (UTF-8), empty when the entry is acceptable.
     [[nodiscard]] std::string check(const Destination& entry,
                                     std::optional<std::size_t> ignore = std::nullopt) const;
+
+    /// File used to persist the book: $XDG_DATA_HOME (or ~/.local/share) on
+    /// Linux, %APPDATA% on Windows, under "stargate-command".
+    [[nodiscard]] static std::filesystem::path defaultPath();
+
+    /// Replaces the entries with those of the file. Returns false, keeping the
+    /// current entries, if the file does not exist or cannot be read.
+    /// Invalid lines are skipped.
+    bool load(const std::filesystem::path& path);
+    bool save(const std::filesystem::path& path) const;
 
     /// Return false and leave the book unchanged when check() fails.
     bool add(Destination entry);

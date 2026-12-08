@@ -29,6 +29,7 @@ constexpr float Gap = 12.f;
 constexpr float AddressHeight = 56.f; // address slots under the gate
 constexpr float KeyHelpHeight = 22.f;
 constexpr float ErrorFlashDuration = 1.2f;
+constexpr float DeleteConfirmDelay = 3.f;
 
 ui::StatusBar::Level toLevel(dial::Dialer::Severity severity)
 {
@@ -57,6 +58,10 @@ MainScene::MainScene(Application& app)
     , m_search(m_font, ui::utf8("Rechercher une destination..."))
     , m_destinations(m_font)
     , m_dialEntryButton(m_font, ui::utf8("NUMÉROTER"), ui::Button::Style::Accent)
+    , m_addEntryButton(m_font, ui::utf8("AJOUTER"))
+    , m_editEntryButton(m_font, ui::utf8("MODIFIER"))
+    , m_deleteEntryButton(m_font, ui::utf8("SUPPRIMER"), ui::Button::Style::Danger)
+    , m_dialog(m_font)
     , m_composePanel(m_font, ui::utf8("COMPOSITION MANUELLE"))
     , m_eraseButton(m_font, ui::utf8("EFFACER"))
     , m_abortButton(m_font, ui::utf8("ABANDON"), ui::Button::Style::Danger)
@@ -80,6 +85,13 @@ MainScene::MainScene(Application& app)
         onDial();
     });
     m_dialEntryButton.setOnClick([this] { onDial(); });
+    m_addEntryButton.setOnClick([this] { addEntry(); });
+    m_editEntryButton.setOnClick([this] { editEntry(); });
+    m_deleteEntryButton.setOnClick([this] { deleteEntry(); });
+
+    // Persistence: start from the saved book when there is one.
+    m_bookPath = dial::AddressBook::defaultPath();
+    m_book.load(m_bookPath);
     m_dialer.setResolver([this](const dial::Address& address) -> const dial::Destination* {
         if (const auto index = m_book.indexOf(address))
             return &m_book.at(*index);
@@ -102,7 +114,7 @@ MainScene::MainScene(Application& app)
         m_statusBar.setMessage(ui::utf8(text), toLevel(severity));
     });
 
-    m_widgets = {&m_search, &m_destinations, &m_dialEntryButton, &m_dhd, &m_eraseButton, &m_abortButton};
+    m_widgets = {&m_search, &m_destinations, &m_dialEntryButton, &m_addEntryButton, &m_editEntryButton, &m_deleteEntryButton, &m_dhd, &m_eraseButton, &m_abortButton};
     for (auto& button : m_commands)
         m_widgets.push_back(button.get());
 
@@ -160,7 +172,11 @@ void MainScene::layout()
     m_destinations.setBounds({{listArea.position.x, listArea.position.y + SearchHeight + Gap},
                               {listArea.size.x, listArea.size.y - SearchHeight - ButtonHeight - 2.f * Gap}});
     const float bookButtonsY = listArea.position.y + listArea.size.y - ButtonHeight;
-    m_dialEntryButton.setBounds({{listArea.position.x, bookButtonsY}, {listArea.size.x, ButtonHeight}});
+    const float bookButtonWidth = (listArea.size.x - 3.f * Gap) / 4.f;
+    ui::Button* bookButtons[] = {&m_dialEntryButton, &m_addEntryButton, &m_editEntryButton, &m_deleteEntryButton};
+    for (std::size_t i = 0; i < 4; ++i)
+        bookButtons[i]->setBounds({{listArea.position.x + static_cast<float>(i) * (bookButtonWidth + Gap), bookButtonsY},
+                                   {bookButtonWidth, ButtonHeight}});
 
     m_composePanel.setBounds(sideBounds);
     const auto composeArea = m_composePanel.contentArea();
@@ -210,6 +226,8 @@ void MainScene::notAvailable(const std::string& module, const std::string& featu
 
 void MainScene::selectEntry(std::optional<std::size_t> entry)
 {
+    if (entry != m_selectedEntry)
+        m_deleteConfirm = 0.f;
     m_selectedEntry = entry;
     if (!entry)
         return;
@@ -223,12 +241,76 @@ void MainScene::selectEntry(std::optional<std::size_t> entry)
                                     + destination.designation + ")"));
 }
 
+void MainScene::saveBook()
+{
+    if (!m_book.save(m_bookPath))
+        m_statusBar.setMessage(ui::utf8("Échec de l'enregistrement du répertoire : " + m_bookPath.string()),
+                               ui::StatusBar::Level::Error);
+}
+
+void MainScene::addEntry()
+{
+    m_dialog.setOnSave([this](const dial::Destination& entry) {
+        if (std::string error = m_book.check(entry); !error.empty())
+            return error;
+        m_book.add(entry);
+        saveBook();
+        m_selectedEntry = m_book.indexOf(entry.address);
+        refreshDestinations();
+        m_statusBar.setMessage(ui::utf8("Destination ajoutée : " + entry.name), ui::StatusBar::Level::Success);
+        return std::string{};
+    });
+    // The address is the one entered on the DHD (or loaded from a selection).
+    m_dialog.open("NOUVELLE DESTINATION", {"", "", m_input});
+}
+
+void MainScene::editEntry()
+{
+    if (!m_selectedEntry)
+        return;
+    const std::size_t index = *m_selectedEntry;
+    const auto& current = m_book.at(index);
+    m_dialog.setOnSave([this, index](const dial::Destination& entry) {
+        if (std::string error = m_book.check(entry, index); !error.empty())
+            return error;
+        m_book.replace(index, entry);
+        saveBook();
+        refreshDestinations();
+        m_statusBar.setMessage(ui::utf8("Destination modifiée : " + entry.name), ui::StatusBar::Level::Success);
+        return std::string{};
+    });
+    // The input holds the entry's address, possibly modified on the DHD since.
+    m_dialog.open("MODIFIER : " + current.name, {current.name, current.designation, m_input});
+}
+
+void MainScene::deleteEntry()
+{
+    if (!m_selectedEntry)
+        return;
+    if (m_deleteConfirm <= 0.f) {
+        m_deleteConfirm = DeleteConfirmDelay;
+        m_statusBar.setMessage(ui::utf8("Cliquer sur CONFIRMER pour supprimer " + m_book.at(*m_selectedEntry).name),
+                               ui::StatusBar::Level::Warning);
+        return;
+    }
+    const std::string name = m_book.at(*m_selectedEntry).name;
+    m_book.remove(*m_selectedEntry);
+    m_selectedEntry.reset();
+    m_deleteConfirm = 0.f;
+    saveBook();
+    refreshDestinations();
+    m_statusBar.setMessage(ui::utf8("Destination supprimée : " + name), ui::StatusBar::Level::Success);
+}
+
 void MainScene::setComposeMode(bool compose)
 {
     m_composeMode = compose;
     m_search.setVisible(!compose);
     m_destinations.setVisible(!compose);
     m_dialEntryButton.setVisible(!compose);
+    m_addEntryButton.setVisible(!compose);
+    m_editEntryButton.setVisible(!compose);
+    m_deleteEntryButton.setVisible(!compose);
     m_dhd.setVisible(compose);
     m_eraseButton.setVisible(compose);
     m_abortButton.setVisible(compose);
@@ -309,6 +391,9 @@ void MainScene::syncDialingWidgets()
 
     m_eraseButton.setEnabled(idle && !m_input.empty());
     m_dialEntryButton.setEnabled(idle && dial::isComplete(m_input));
+    m_editEntryButton.setEnabled(m_selectedEntry.has_value());
+    m_deleteEntryButton.setEnabled(m_selectedEntry.has_value());
+    m_deleteEntryButton.setLabel(ui::utf8(m_deleteConfirm > 0.f ? "CONFIRMER" : "SUPPRIMER"));
     m_abortButton.setEnabled(!idle && m_dialer.state() != dial::Dialer::State::Closing);
 }
 
@@ -339,6 +424,11 @@ void MainScene::updateGateState()
 
 void MainScene::handleEvent(const sf::Event& event)
 {
+    if (m_dialog.isOpen()) {
+        m_dialog.handleEvent(event);
+        return;
+    }
+
     // Clicks must reach every widget so they can update their focus.
     const bool broadcast = event.is<sf::Event::MouseButtonPressed>() || event.is<sf::Event::MouseMoved>()
                            || event.is<sf::Event::MouseButtonReleased>();
@@ -356,6 +446,8 @@ void MainScene::handleEvent(const sf::Event& event)
 void MainScene::update(float dt)
 {
     m_errorFlash = std::max(0.f, m_errorFlash - dt);
+    m_deleteConfirm = std::max(0.f, m_deleteConfirm - dt);
+    m_dialog.update(dt);
     m_dialer.update(dt);
     m_gate.update(dt);
     syncDialingWidgets();
@@ -390,6 +482,7 @@ void MainScene::draw(sf::RenderTarget& target) const
         widget->draw(target);
 
     m_statusBar.draw(target);
+    m_dialog.draw(target);
 }
 
 void MainScene::drawBackground(sf::RenderTarget& target) const
