@@ -53,6 +53,14 @@ void appendRing(sf::VertexArray& va, sf::Vector2f center, float innerRadius, flo
 void appendRing(sf::VertexArray& va, sf::Vector2f center, float innerRadius, float outerRadius,
                 int segments, sf::Color color);
 
+/// Portion of an annulus between two angles (radians, from up, clockwise).
+void appendSector(sf::VertexArray& va, sf::Vector2f center, float innerRadius, float outerRadius,
+                  float startAngle, float endAngle, sf::Color color, int steps = 8);
+/// Outline of an annular sector.
+void appendSectorOutline(sf::VertexArray& va, sf::Vector2f center, float innerRadius,
+                         float outerRadius, float startAngle, float endAngle, float thickness,
+                         sf::Color color, int steps = 8);
+
 /// Disc fading from `color` at the centre to transparent at `radius`.
 void appendGlow(sf::VertexArray& va, sf::Vector2f center, float radius, sf::Color color,
                 int segments = 32);

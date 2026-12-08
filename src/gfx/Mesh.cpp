@@ -95,6 +95,31 @@ void appendRing(sf::VertexArray& va, sf::Vector2f center, float innerRadius, flo
                [color](float, bool) { return color; });
 }
 
+void appendSector(sf::VertexArray& va, sf::Vector2f center, float innerRadius, float outerRadius,
+                  float startAngle, float endAngle, sf::Color color, int steps)
+{
+    for (int i = 0; i < steps; ++i) {
+        const float a0 = startAngle + (endAngle - startAngle) * static_cast<float>(i) / static_cast<float>(steps);
+        const float a1 = startAngle + (endAngle - startAngle) * static_cast<float>(i + 1) / static_cast<float>(steps);
+        appendQuad(va, polar(center, a0, innerRadius), polar(center, a0, outerRadius),
+                   polar(center, a1, outerRadius), polar(center, a1, innerRadius), color);
+    }
+}
+
+void appendSectorOutline(sf::VertexArray& va, sf::Vector2f center, float innerRadius,
+                         float outerRadius, float startAngle, float endAngle, float thickness,
+                         sf::Color color, int steps)
+{
+    for (int i = 0; i < steps; ++i) {
+        const float a0 = startAngle + (endAngle - startAngle) * static_cast<float>(i) / static_cast<float>(steps);
+        const float a1 = startAngle + (endAngle - startAngle) * static_cast<float>(i + 1) / static_cast<float>(steps);
+        appendLine(va, polar(center, a0, innerRadius), polar(center, a1, innerRadius), thickness, color);
+        appendLine(va, polar(center, a0, outerRadius), polar(center, a1, outerRadius), thickness, color);
+    }
+    appendLine(va, polar(center, startAngle, innerRadius), polar(center, startAngle, outerRadius), thickness, color);
+    appendLine(va, polar(center, endAngle, innerRadius), polar(center, endAngle, outerRadius), thickness, color);
+}
+
 void appendGlow(sf::VertexArray& va, sf::Vector2f center, float radius, sf::Color color,
                 int segments)
 {
