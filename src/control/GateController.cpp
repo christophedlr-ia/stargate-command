@@ -176,6 +176,8 @@ void GateController::updateIncoming(float dt)
         m_incomingStage = 2;
         const bool friendly = m_code && !m_code->sender.empty();
         const bool blocked = m_gate.iris().isClosed();
+        if (blocked && m_onImpact)
+            m_onImpact();
         if (friendly && !blocked)
             message(m_code->sender + " est rentrée à la base", Severity::Success);
         else if (friendly)

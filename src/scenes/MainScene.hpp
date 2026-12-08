@@ -7,6 +7,8 @@
 #include "gate/GateView.hpp"
 #include "control/Diagnostic.hpp"
 #include "scenes/DestinationDialog.hpp"
+#include "audio/AudioEngine.hpp"
+#include "audio/GateSounds.hpp"
 #include "core/EventLog.hpp"
 #include "scenes/DiagnosticPanel.hpp"
 #include "scenes/JournalPanel.hpp"
@@ -103,6 +105,8 @@ private:
     control::Telemetry m_telemetry;
     TelemetryPanel m_telemetryPanel;
     EventLog m_log;
+    audio::AudioEngine m_audio;
+    audio::GateSounds m_gateSounds;
     JournalPanel m_journalPanel;
     dial::Address m_input; // address entered on the DHD
     SidePanel m_sidePanel = SidePanel::Book;

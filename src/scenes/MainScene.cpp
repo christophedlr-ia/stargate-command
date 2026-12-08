@@ -75,6 +75,7 @@ MainScene::MainScene(Application& app)
     , m_diagnosticPanel(m_font, m_diagnostic, m_systems)
     , m_telemetry(m_gateControl, m_systems, m_gate)
     , m_telemetryPanel(m_font, m_telemetry)
+    , m_gateSounds(m_audio, m_gate, m_gateControl)
     , m_journalPanel(m_font, m_log)
 {
     addCommand("COMPOSER", ui::Button::Style::Accent, [this] { setSidePanel(SidePanel::Compose); });
@@ -149,6 +150,7 @@ MainScene::MainScene(Application& app)
 
     scheduleArrival();
     scheduleFault();
+    m_gateControl.setOnImpact([this] { m_audio.play(audio::AudioEngine::Sfx::IrisImpact); });
     m_journalPanel.setOnExport([this](const auto& entries) { exportJournal(entries); });
 
     m_widgets = {&m_search, &m_destinations, &m_dialEntryButton, &m_addEntryButton, &m_editEntryButton, &m_deleteEntryButton, &m_dhd, &m_eraseButton, &m_abortButton};
@@ -396,6 +398,7 @@ void MainScene::setSidePanel(SidePanel panel)
 void MainScene::rejectInput(const std::string& reason)
 {
     m_errorFlash = ErrorFlashDuration;
+    m_audio.play(audio::AudioEngine::Sfx::ErrorBuzz);
     notify((reason), ui::StatusBar::Level::Warning);
 }
 
@@ -411,6 +414,7 @@ void MainScene::onGlyph(int glyph)
     }
     m_input.push_back(glyph);
     m_errorFlash = 0.f;
+    m_audio.play(audio::AudioEngine::Sfx::DhdKey);
     const std::string position = std::to_string(m_input.size());
     if (glyph == gate::PointOfOrigin)
         notify(("Point d'origine saisi : adresse prête, appuyer sur le bouton central"));
@@ -436,6 +440,7 @@ void MainScene::onDial()
         rejectInput(dial::describe(error));
         return;
     }
+    m_audio.play(audio::AudioEngine::Sfx::DhdKey);
     m_gateControl.dial(m_input);
 }
 
@@ -524,6 +529,13 @@ void MainScene::handleEvent(const sf::Event& event)
         return;
     }
 
+    // M mutes or restores the sound.
+    if (const auto* key = event.getIf<sf::Event::KeyPressed>(); key && key->code == sf::Keyboard::Key::M) {
+        m_audio.setMuted(!m_audio.isMuted());
+        notify(m_audio.isMuted() ? "Son coupé (M pour le rétablir)" : "Son rétabli");
+        return;
+    }
+
     // F2 simulates an unscheduled incoming activation.
     if (const auto* key = event.getIf<sf::Event::KeyPressed>(); key && key->code == sf::Keyboard::Key::F2) {
         m_gateControl.incoming();
@@ -540,6 +552,8 @@ void MainScene::update(float dt)
     m_errorFlash = std::max(0.f, m_errorFlash - dt);
     m_diagnostic.update(dt);
     m_telemetry.update(dt);
+    m_gateSounds.update();
+    m_audio.update(dt);
     if (m_sidePanel == SidePanel::Journal)
         m_journalPanel.update(dt);
     if (m_sidePanel == SidePanel::Diagnostic)
