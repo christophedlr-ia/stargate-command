@@ -1,5 +1,7 @@
 #pragma once
 
+#include "gate/EventHorizon.hpp"
+
 #include <SFML/Graphics/RenderTarget.hpp>
 #include <SFML/Graphics/VertexArray.hpp>
 
@@ -54,6 +56,10 @@ public:
     /// True while an engage sequence is playing.
     [[nodiscard]] bool isEngaging() const { return m_masterTime >= 0.f; }
 
+    // --- Event horizon ----------------------------------------------------------
+    [[nodiscard]] EventHorizon& horizon() { return m_horizon; }
+    [[nodiscard]] const EventHorizon& horizon() const { return m_horizon; }
+
 private:
     struct Chevron {
         ChevronState state = ChevronState::Off;
@@ -87,6 +93,7 @@ private:
     sf::VertexArray m_lamps{sf::PrimitiveType::Triangles};
     sf::VertexArray m_glows{sf::PrimitiveType::Triangles}; // drawn with additive blending
 
+    EventHorizon m_horizon;
     std::array<Chevron, ChevronCount> m_chevrons{};
     float m_masterTime = -1.f; // < 0 when the master chevron is at rest
 };

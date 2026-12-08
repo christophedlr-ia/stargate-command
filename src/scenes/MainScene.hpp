@@ -2,6 +2,7 @@
 
 #include "core/Scene.hpp"
 #include "gate/GateView.hpp"
+#include "scenes/GateDemo.hpp"
 #include "ui/Button.hpp"
 #include "ui/ListBox.hpp"
 #include "ui/Panel.hpp"
@@ -33,6 +34,8 @@ private:
     void addCommand(const std::string& label, ui::Button::Style style, std::function<void()> action);
     void refreshDestinations();
     void notAvailable(const std::string& module, const std::string& feature);
+    bool handleDemoKey(const sf::Event::KeyPressed& key);
+    void updateGateState();
 
     void drawBackground(sf::RenderTarget& target) const;
     void drawHeader(sf::RenderTarget& target) const;
@@ -46,6 +49,7 @@ private:
     ui::TextField m_search;
     ui::ListBox m_destinations;
     ui::StatusBar m_statusBar;
+    GateDemo m_demo;
     std::vector<std::unique_ptr<ui::Button>> m_commands;
 
     /// Widgets receiving events, in priority order.
