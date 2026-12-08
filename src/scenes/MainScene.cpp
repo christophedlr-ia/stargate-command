@@ -26,7 +26,7 @@ constexpr float Margin = 20.f;
 constexpr float HeaderBottom = 64.f;
 constexpr float StatusHeight = 44.f;
 constexpr float SideWidth = 580.f;
-constexpr float CommandHeight = 280.f;
+constexpr float CommandHeight = 222.f;
 constexpr float ButtonHeight = 46.f;
 constexpr float SearchHeight = 40.f;
 constexpr float Gap = 12.f;
@@ -75,24 +75,26 @@ MainScene::MainScene(Application& app)
     , m_diagnosticPanel(m_font, m_diagnostic, m_systems)
     , m_telemetry(m_gateControl, m_systems, m_gate)
     , m_telemetryPanel(m_font, m_telemetry)
+    , m_journalPanel(m_font, m_log)
 {
     addCommand("COMPOSER", ui::Button::Style::Accent, [this] { setSidePanel(SidePanel::Compose); });
     addCommand("RÉPERTOIRE", ui::Button::Style::Normal, [this] { setSidePanel(SidePanel::Book); });
+    addCommand("JOURNAL", ui::Button::Style::Normal, [this] { setSidePanel(SidePanel::Journal); });
     addCommand("DIAGNOSTIC", ui::Button::Style::Normal, [this] { setSidePanel(SidePanel::Diagnostic); });
     addCommand("TÉLÉMÉTRIE", ui::Button::Style::Normal, [this] { setSidePanel(SidePanel::Telemetry); });
     addCommand("PARAMÈTRES", ui::Button::Style::Normal, [this] { notAvailable("Paramètres", "F9"); });
-    addCommand("QUITTER", ui::Button::Style::Danger, [this] { this->app().quit(); });
-    addCommand("COUPER LE VORTEX", ui::Button::Style::Danger, [this] { m_gateControl.abort(); });
     m_irisButton = &addCommand("FERMER L'IRIS", ui::Button::Style::Normal, [this] {
         auto& iris = m_gate.iris();
         if (m_systems.hasFault(control::GateSystems::System::Iris)) {
-            m_statusBar.setMessage(ui::utf8("L'iris ne répond pas"), ui::StatusBar::Level::Error);
+            notify("L'iris ne répond pas", ui::StatusBar::Level::Error, "PORTE");
             return;
         }
         iris.toggle();
-        m_statusBar.setMessage(ui::utf8(iris.isClosedOrClosing() ? "Fermeture de l'iris" : "Ouverture de l'iris"),
-                               ui::StatusBar::Level::Info);
+        notify(iris.isClosedOrClosing() ? "Fermeture de l'iris" : "Ouverture de l'iris", ui::StatusBar::Level::Info,
+               "PORTE");
     });
+    addCommand("COUPER VORTEX", ui::Button::Style::Danger, [this] { m_gateControl.abort(); });
+    addCommand("QUITTER", ui::Button::Style::Danger, [this] { this->app().quit(); });
 
     // Address book.
     m_search.setMaxLength(32);
@@ -130,15 +132,15 @@ MainScene::MainScene(Application& app)
     m_eraseButton.setOnClick([this] {
         if (m_gateControl.isIdle()) {
             m_input.clear();
-            m_statusBar.setMessage(ui::utf8("Adresse effacée"));
+            notify(("Adresse effacée"));
         }
     });
     m_abortButton.setOnClick([this] { m_gateControl.abort(); });
     m_diagnostic.setOnMessage([this](const std::string& text, control::GateController::Severity severity) {
-        m_statusBar.setMessage(ui::utf8(text), toLevel(severity));
+        notify(text, toLevel(severity), "DIAGNOSTIC");
     });
     m_gateControl.setOnMessage([this](const std::string& text, control::GateController::Severity severity) {
-        m_statusBar.setMessage(ui::utf8(text), toLevel(severity));
+        notify(text, toLevel(severity), "PORTE");
     });
 
     // SGC_TIME_SCALE speeds up simulated durations, for testing.
@@ -147,6 +149,7 @@ MainScene::MainScene(Application& app)
 
     scheduleArrival();
     scheduleFault();
+    m_journalPanel.setOnExport([this](const auto& entries) { exportJournal(entries); });
 
     m_widgets = {&m_search, &m_destinations, &m_dialEntryButton, &m_addEntryButton, &m_editEntryButton, &m_deleteEntryButton, &m_dhd, &m_eraseButton, &m_abortButton};
     for (auto& button : m_commands)
@@ -157,7 +160,7 @@ MainScene::MainScene(Application& app)
     setSidePanel(SidePanel::Book);
     syncDialingWidgets();
     updateGateState();
-    m_statusBar.setMessage(ui::utf8("Système en ligne. Bienvenue au SGC."), ui::StatusBar::Level::Success);
+    notify(("Système en ligne. Bienvenue au SGC."), ui::StatusBar::Level::Success);
 }
 
 ui::Button& MainScene::addCommand(const std::string& label, ui::Button::Style style,
@@ -188,10 +191,10 @@ void MainScene::layout()
     // Command buttons, two per row.
     m_commandPanel.setBounds({{sideX, HeaderBottom + Margin}, {SideWidth, CommandHeight}});
     const auto commandArea = m_commandPanel.contentArea();
-    const float buttonWidth = (commandArea.size.x - Gap) / 2.f;
+    const float buttonWidth = (commandArea.size.x - 2.f * Gap) / 3.f;
     for (std::size_t i = 0; i < m_commands.size(); ++i) {
-        const float column = static_cast<float>(i % 2);
-        const float row = static_cast<float>(i / 2);
+        const float column = static_cast<float>(i % 3);
+        const float row = static_cast<float>(i / 3);
         m_commands[i]->setBounds({{commandArea.position.x + column * (buttonWidth + Gap),
                                    commandArea.position.y + row * (ButtonHeight + Gap)},
                                   {buttonWidth, ButtonHeight}});
@@ -215,6 +218,7 @@ void MainScene::layout()
     m_composePanel.setBounds(sideBounds);
     m_diagnosticPanel.setBounds(sideBounds);
     m_telemetryPanel.setBounds(sideBounds);
+    m_journalPanel.setBounds(sideBounds);
     const auto composeArea = m_composePanel.contentArea();
     const float buttonsY = composeArea.position.y + composeArea.size.y - ButtonHeight;
     const float dhdHeight = composeArea.size.y - ButtonHeight - KeyHelpHeight - Gap;
@@ -256,7 +260,7 @@ void MainScene::refreshDestinations()
 
 void MainScene::notAvailable(const std::string& module, const std::string& feature)
 {
-    m_statusBar.setMessage(ui::utf8("Module « " + module + " » non disponible (" + feature + ")"),
+    notify(("Module « " + module + " » non disponible (" + feature + ")"),
                            ui::StatusBar::Level::Warning);
 }
 
@@ -273,14 +277,34 @@ void MainScene::selectEntry(std::optional<std::size_t> entry)
         m_input = destination.address;
         m_errorFlash = 0.f;
     }
-    m_statusBar.setMessage(ui::utf8("Destination sélectionnée : " + destination.name + " ("
-                                    + destination.designation + ")"));
+    notify(("Destination sélectionnée : " + destination.name + " ("
+                                    + destination.designation + ")"), ui::StatusBar::Level::Info, "RÉPERTOIRE");
 }
 
 void MainScene::scheduleArrival()
 {
     // Unscheduled activations happen every 3 to 8 minutes of idle time.
     m_nextArrival = std::uniform_real_distribution<float>(180.f, 480.f)(m_random);
+}
+
+void MainScene::notify(const std::string& text, ui::StatusBar::Level level, const char* source)
+{
+    m_statusBar.setMessage(ui::utf8(text), level);
+    // Both enums list the levels in the same order.
+    m_log.add(static_cast<EventLog::Level>(level), source, text);
+}
+
+void MainScene::exportJournal(const std::vector<const EventLog::Entry*>& entries)
+{
+    std::string stamp = EventLog::formatTime(std::chrono::system_clock::now(), true);
+    std::ranges::replace(stamp, ' ', '-');
+    std::erase(stamp, ':');
+    const auto path = dial::AddressBook::defaultPath().parent_path() / ("journal-" + stamp + ".txt");
+    if (EventLog::exportTo(path, entries))
+        notify("Journal exporté (" + std::to_string(entries.size()) + " événements) : " + path.string(),
+               ui::StatusBar::Level::Success, "JOURNAL");
+    else
+        notify("Échec de l'export du journal : " + path.string(), ui::StatusBar::Level::Error, "JOURNAL");
 }
 
 void MainScene::scheduleFault()
@@ -291,8 +315,8 @@ void MainScene::scheduleFault()
 void MainScene::saveBook()
 {
     if (!m_book.save(m_bookPath))
-        m_statusBar.setMessage(ui::utf8("Échec de l'enregistrement du répertoire : " + m_bookPath.string()),
-                               ui::StatusBar::Level::Error);
+        notify(("Échec de l'enregistrement du répertoire : " + m_bookPath.string()),
+                               ui::StatusBar::Level::Error, "RÉPERTOIRE");
 }
 
 void MainScene::addEntry()
@@ -304,7 +328,7 @@ void MainScene::addEntry()
         saveBook();
         m_selectedEntry = m_book.indexOf(entry.address);
         refreshDestinations();
-        m_statusBar.setMessage(ui::utf8("Destination ajoutée : " + entry.name), ui::StatusBar::Level::Success);
+        notify(("Destination ajoutée : " + entry.name), ui::StatusBar::Level::Success, "RÉPERTOIRE");
         return std::string{};
     });
     // The address is the one entered on the DHD (or loaded from a selection).
@@ -323,7 +347,7 @@ void MainScene::editEntry()
         m_book.replace(index, entry);
         saveBook();
         refreshDestinations();
-        m_statusBar.setMessage(ui::utf8("Destination modifiée : " + entry.name), ui::StatusBar::Level::Success);
+        notify(("Destination modifiée : " + entry.name), ui::StatusBar::Level::Success, "RÉPERTOIRE");
         return std::string{};
     });
     // The input holds the entry's address, possibly modified on the DHD since.
@@ -336,8 +360,8 @@ void MainScene::deleteEntry()
         return;
     if (m_deleteConfirm <= 0.f) {
         m_deleteConfirm = DeleteConfirmDelay;
-        m_statusBar.setMessage(ui::utf8("Cliquer sur CONFIRMER pour supprimer " + m_book.at(*m_selectedEntry).name),
-                               ui::StatusBar::Level::Warning);
+        notify(("Cliquer sur CONFIRMER pour supprimer " + m_book.at(*m_selectedEntry).name),
+                               ui::StatusBar::Level::Warning, "RÉPERTOIRE");
         return;
     }
     const std::string name = m_book.at(*m_selectedEntry).name;
@@ -346,7 +370,7 @@ void MainScene::deleteEntry()
     m_deleteConfirm = 0.f;
     saveBook();
     refreshDestinations();
-    m_statusBar.setMessage(ui::utf8("Destination supprimée : " + name), ui::StatusBar::Level::Success);
+    notify(("Destination supprimée : " + name), ui::StatusBar::Level::Success, "RÉPERTOIRE");
 }
 
 void MainScene::setSidePanel(SidePanel panel)
@@ -372,7 +396,7 @@ void MainScene::setSidePanel(SidePanel panel)
 void MainScene::rejectInput(const std::string& reason)
 {
     m_errorFlash = ErrorFlashDuration;
-    m_statusBar.setMessage(ui::utf8(reason), ui::StatusBar::Level::Warning);
+    notify((reason), ui::StatusBar::Level::Warning);
 }
 
 void MainScene::onGlyph(int glyph)
@@ -389,9 +413,9 @@ void MainScene::onGlyph(int glyph)
     m_errorFlash = 0.f;
     const std::string position = std::to_string(m_input.size());
     if (glyph == gate::PointOfOrigin)
-        m_statusBar.setMessage(ui::utf8("Point d'origine saisi : adresse prête, appuyer sur le bouton central"));
+        notify(("Point d'origine saisi : adresse prête, appuyer sur le bouton central"));
     else
-        m_statusBar.setMessage(ui::utf8("Symbole " + position + " : " + std::string(gate::glyphName(glyph))));
+        notify(("Symbole " + position + " : " + std::string(gate::glyphName(glyph))));
 }
 
 void MainScene::onErase()
@@ -490,11 +514,13 @@ void MainScene::handleEvent(const sf::Event& event)
 
     if (m_sidePanel == SidePanel::Diagnostic)
         m_diagnosticPanel.handleEvent(event);
+    if (m_sidePanel == SidePanel::Journal)
+        m_journalPanel.handleEvent(event);
 
     // F3 injects a random fault (hidden until a diagnostic).
     if (const auto* key = event.getIf<sf::Event::KeyPressed>(); key && key->code == sf::Keyboard::Key::F3) {
         if (m_systems.injectRandom(m_random))
-            m_statusBar.setMessage(ui::utf8("Panne simulée injectée"), ui::StatusBar::Level::Warning);
+            notify(("Panne simulée injectée"), ui::StatusBar::Level::Warning);
         return;
     }
 
@@ -514,6 +540,8 @@ void MainScene::update(float dt)
     m_errorFlash = std::max(0.f, m_errorFlash - dt);
     m_diagnostic.update(dt);
     m_telemetry.update(dt);
+    if (m_sidePanel == SidePanel::Journal)
+        m_journalPanel.update(dt);
     if (m_sidePanel == SidePanel::Diagnostic)
         m_diagnosticPanel.update(dt);
     // Random wear: a hidden fault every 15 to 40 minutes.
@@ -558,7 +586,9 @@ void MainScene::draw(sf::RenderTarget& target) const
     }
 
     m_commandPanel.draw(target);
-    if (m_sidePanel == SidePanel::Telemetry) {
+    if (m_sidePanel == SidePanel::Journal) {
+        m_journalPanel.draw(target);
+    } else if (m_sidePanel == SidePanel::Telemetry) {
         m_telemetryPanel.draw(target);
     } else if (m_sidePanel == SidePanel::Diagnostic) {
         m_diagnosticPanel.draw(target);
