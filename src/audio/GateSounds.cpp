@@ -32,6 +32,11 @@ void GateSounds::update()
     m_engine.setLoop(Loop::RingRoll, m_gate.isRotating());
 
     // Chevrons, whether dialing or during a diagnostic.
+    const bool engaging = m_gate.isEngaging();
+    if (engaging && !m_engaging)
+        m_engine.play(Sfx::ChevronEngage);
+    m_engaging = engaging;
+
     const int locked = lockedChevrons();
     if (locked > m_locked)
         m_engine.play(Sfx::ChevronLock);
@@ -56,8 +61,10 @@ void GateSounds::update()
     m_engine.setLoop(Loop::HorizonHum, horizon == Horizon::Open);
 
     const IrisState iris = m_gate.iris().state();
-    if (iris != m_iris && (iris == IrisState::Closing || iris == IrisState::Opening))
-        m_engine.play(Sfx::IrisMove);
+    if (iris != m_iris && iris == IrisState::Closing)
+        m_engine.play(Sfx::IrisClose);
+    else if (iris != m_iris && iris == IrisState::Opening)
+        m_engine.play(Sfx::IrisOpen);
     m_iris = iris;
 }
 

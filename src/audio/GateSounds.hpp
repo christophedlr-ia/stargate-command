@@ -22,6 +22,7 @@ private:
     const gate::GateView& m_gate;
     const control::GateController& m_controller;
     int m_locked = 0;
+    bool m_engaging = false;
     control::GateController::State m_state = control::GateController::State::Idle;
     gate::EventHorizon::State m_horizon = gate::EventHorizon::State::Closed;
     gate::Iris::State m_iris = gate::Iris::State::Open;

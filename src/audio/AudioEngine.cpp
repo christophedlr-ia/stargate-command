@@ -23,8 +23,8 @@ sf::SoundBuffer makeBuffer(const synth::Samples& samples)
 AudioEngine::AudioEngine()
 {
     using namespace synth;
-    const Samples sfx[] = {chevronLock(), chevronFail(), kawoosh(), horizonClose(),
-                           irisMove(),    irisImpact(),  dhdKey(),  errorBuzz()};
+    const Samples sfx[] = {chevronEngage(), chevronLock(), chevronFail(), kawoosh(), horizonClose(),
+                           irisClose(),     irisOpen(),    irisImpact(),  dhdKey(),  errorBuzz()};
     for (std::size_t i = 0; i < SfxCount; ++i) {
         m_sfxBuffers[i] = makeBuffer(sfx[i]);
         auto& voices = m_sfxVoices.emplace_back();
