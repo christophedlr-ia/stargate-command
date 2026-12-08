@@ -16,9 +16,24 @@ constexpr float RemoteCloseTime = 18.f;
 constexpr float FailureDelay = 0.8f; // pause before the chevrons release after a failure
 } // namespace
 
-GateController::GateController(gate::GateView& gate)
+GateController::GateController(gate::GateView& gate, GateSystems& systems)
     : m_gate(gate)
+    , m_systems(systems)
 {
+}
+
+bool GateController::beginMaintenance()
+{
+    if (m_state != State::Idle)
+        return false;
+    setState(State::Maintenance);
+    return true;
+}
+
+void GateController::endMaintenance()
+{
+    if (m_state == State::Maintenance)
+        setState(State::Idle);
 }
 
 void GateController::setState(State state)
@@ -45,6 +60,8 @@ std::string GateController::describe(State state, Direction direction)
         return direction == Direction::Incoming ? "VORTEX ENTRANT" : "VORTEX SORTANT";
     case State::Closing:
         return "FERMETURE";
+    case State::Maintenance:
+        return "MAINTENANCE";
     }
     return {};
 }
@@ -97,7 +114,9 @@ bool GateController::incoming()
     m_gate.resetChevrons();
     setState(State::Dialing);
     message("Activation extérieure non programmée !", Severity::Warning);
-    if (!m_gate.iris().isClosedOrClosing()) {
+    if (m_systems.hasFault(GateSystems::System::Iris)) {
+        message("Iris bloqué : fermeture automatique impossible !", Severity::Error);
+    } else if (!m_gate.iris().isClosedOrClosing()) {
         m_gate.iris().close();
         message("Activation extérieure non programmée : fermeture automatique de l'iris", Severity::Warning);
     }
@@ -113,6 +132,7 @@ void GateController::abort()
     switch (m_state) {
     case State::Idle:
     case State::Closing:
+    case State::Maintenance:
         break;
     case State::Dialing:
     case State::Failing:
@@ -140,7 +160,9 @@ void GateController::updateIncoming(float dt)
         static const IdCode Known[] = {{"2-7-0-4", "SG-1"}, {"5-1-9-3", "SG-3"}, {"8-6-2-5", "SG-7"},
                                        {"3-4-0-8", "Tok'ra"}};
         const int roll = std::uniform_int_distribution<int>(0, 9)(m_random);
-        if (roll < 6) {
+        if (m_systems.hasFault(GateSystems::System::Sensors)) {
+            message("Capteurs en défaut : impossible de lire le code d'identification", Severity::Error);
+        } else if (roll < 6) {
             m_code = Known[static_cast<std::size_t>(roll) % std::size(Known)];
             message("Code d'identification reçu : " + m_code->code + " (" + m_code->sender + ")", Severity::Success);
         } else if (roll < 8) {
@@ -184,6 +206,7 @@ void GateController::update(float dt)
 {
     switch (m_state) {
     case State::Idle:
+    case State::Maintenance:
         break;
     case State::Dialing:
         updateDialing(dt);
@@ -194,9 +217,7 @@ void GateController::update(float dt)
             break;
         m_timer -= dt;
         if (m_timer <= 0.f)
-            finish("Chevron " + std::to_string(m_address.size())
-                       + " non verrouillé : aucune porte ne répond à cette adresse",
-                   Severity::Error);
+            finish(m_failure, Severity::Error);
         break;
     case State::Opening:
         if (m_gate.horizon().state() == gate::EventHorizon::State::Open) {
@@ -241,6 +262,10 @@ void GateController::updateDialing(float dt)
             m_step = Step::Rotating;
             break;
         }
+        if (m_systems.hasFault(GateSystems::System::Rotation)) {
+            finish("Anneau bloqué : la porte ne peut pas tourner", Severity::Error);
+            break;
+        }
         // The ring changes direction for each symbol.
         const auto direction = m_index % 2 == 0 ? gate::GateView::Direction::CounterClockwise
                                                 : gate::GateView::Direction::Clockwise;
@@ -249,19 +274,30 @@ void GateController::updateDialing(float dt)
         break;
     }
 
-    case Step::Rotating:
+    case Step::Rotating: {
         if (m_gate.isRotating())
             break;
-        if (last && !m_destination) {
-            // No gate at the other end: the master chevron engages but cannot lock.
-            m_gate.engageMaster();
+        const int slot = gate::GateView::chevronSlot(static_cast<int>(m_index), length);
+        const std::string chevron = "Chevron " + std::to_string(m_index + 1) + " non verrouillé : ";
+        m_failure.clear();
+        if (m_systems.chevronFaulty(slot))
+            m_failure = chevron + "verrou défectueux";
+        else if (last && !m_destination)
+            m_failure = chevron + "aucune porte ne répond à cette adresse";
+        else if (last && m_systems.hasFault(GateSystems::System::Power))
+            m_failure = chevron + "puissance insuffisante pour établir le vortex";
+        if (!m_failure.empty()) {
+            // The chevron engages but cannot lock.
+            if (slot == 0)
+                m_gate.engageMaster();
             m_timer = FailureDelay;
             setState(State::Failing);
             break;
         }
-        m_gate.engageChevron(gate::GateView::chevronSlot(static_cast<int>(m_index), length));
+        m_gate.engageChevron(slot);
         m_step = Step::Engaging;
         break;
+    }
 
     case Step::Engaging:
         if (m_gate.isEngaging())

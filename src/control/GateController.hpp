@@ -1,5 +1,6 @@
 #pragma once
 
+#include "control/GateSystems.hpp"
 #include "dial/Address.hpp"
 #include "dial/GateNetwork.hpp"
 #include "gate/GateView.hpp"
@@ -18,7 +19,7 @@ namespace sgc::control {
 /// not lock.
 class GateController {
 public:
-    enum class State { Idle, Dialing, Failing, Opening, Connected, Closing };
+    enum class State { Idle, Dialing, Failing, Opening, Connected, Closing, Maintenance };
     enum class Direction { Outgoing, Incoming };
     enum class Severity { Info, Success, Warning, Error };
 
@@ -31,7 +32,11 @@ public:
         std::string sender; // empty for an unknown code
     };
 
-    explicit GateController(gate::GateView& gate);
+    GateController(gate::GateView& gate, GateSystems& systems);
+
+    /// Reserves the idle gate for a diagnostic or a repair. Returns false if busy.
+    bool beginMaintenance();
+    void endMaintenance();
 
     /// Unscheduled activation from another gate. Returns false if busy.
     bool incoming();
@@ -83,6 +88,8 @@ private:
     void finish(const std::string& text, Severity severity);
 
     gate::GateView& m_gate;
+    GateSystems& m_systems;
+    std::string m_failure; // reason shown when the dialing fails
     State m_state = State::Idle;
     Direction m_direction = Direction::Outgoing;
     Step m_step = Step::Rotate;
