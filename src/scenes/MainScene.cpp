@@ -1,5 +1,7 @@
 #include "scenes/MainScene.hpp"
 
+#include "core/Paths.hpp"
+
 #include "core/Application.hpp"
 #include "core/TextUtil.hpp"
 #include "dial/GateNetwork.hpp"
@@ -15,6 +17,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 #include <random>
 
 namespace sgc {
@@ -77,13 +80,14 @@ MainScene::MainScene(Application& app)
     , m_telemetryPanel(m_font, m_telemetry)
     , m_gateSounds(m_audio, m_gate, m_gateControl)
     , m_journalPanel(m_font, m_log)
+    , m_settingsPanel(m_font, app.settings())
 {
     addCommand("COMPOSER", ui::Button::Style::Accent, [this] { setSidePanel(SidePanel::Compose); });
     addCommand("RÉPERTOIRE", ui::Button::Style::Normal, [this] { setSidePanel(SidePanel::Book); });
     addCommand("JOURNAL", ui::Button::Style::Normal, [this] { setSidePanel(SidePanel::Journal); });
     addCommand("DIAGNOSTIC", ui::Button::Style::Normal, [this] { setSidePanel(SidePanel::Diagnostic); });
     addCommand("TÉLÉMÉTRIE", ui::Button::Style::Normal, [this] { setSidePanel(SidePanel::Telemetry); });
-    addCommand("PARAMÈTRES", ui::Button::Style::Normal, [this] { notAvailable("Paramètres", "F9"); });
+    addCommand("PARAMÈTRES", ui::Button::Style::Normal, [this] { setSidePanel(SidePanel::Settings); });
     m_irisButton = &addCommand("FERMER L'IRIS", ui::Button::Style::Normal, [this] {
         auto& iris = m_gate.iris();
         if (m_systems.hasFault(control::GateSystems::System::Iris)) {
@@ -144,9 +148,14 @@ MainScene::MainScene(Application& app)
         notify(text, toLevel(severity), "PORTE");
     });
 
-    // SGC_TIME_SCALE speeds up simulated durations, for testing.
-    if (const char* scale = std::getenv("SGC_TIME_SCALE"))
+    // SGC_TIME_SCALE speeds up simulated durations, for testing; it takes
+    // precedence over the setting.
+    if (const char* scale = std::getenv("SGC_TIME_SCALE")) {
         m_gateControl.setTimeScale(static_cast<float>(std::atof(scale)));
+        m_timeScaleForced = true;
+    }
+    m_settingsPanel.setOnChange([this](bool display) { settingsChanged(display); });
+    applySettings();
 
     scheduleArrival();
     scheduleFault();
@@ -221,6 +230,7 @@ void MainScene::layout()
     m_diagnosticPanel.setBounds(sideBounds);
     m_telemetryPanel.setBounds(sideBounds);
     m_journalPanel.setBounds(sideBounds);
+    m_settingsPanel.setBounds(sideBounds);
     const auto composeArea = m_composePanel.contentArea();
     const float buttonsY = composeArea.position.y + composeArea.size.y - ButtonHeight;
     const float dhdHeight = composeArea.size.y - ButtonHeight - KeyHelpHeight - Gap;
@@ -285,8 +295,42 @@ void MainScene::selectEntry(std::optional<std::size_t> entry)
 
 void MainScene::scheduleArrival()
 {
-    // Unscheduled activations happen every 3 to 8 minutes of idle time.
-    m_nextArrival = std::uniform_real_distribution<float>(180.f, 480.f)(m_random);
+    // Idle time between unscheduled activations, in seconds.
+    float low = 180.f, high = 480.f;
+    switch (app().settings().arrivals) {
+    case Settings::Arrivals::Never:
+        m_nextArrival = std::numeric_limits<float>::infinity();
+        return;
+    case Settings::Arrivals::Rare:
+        low = 480.f, high = 900.f;
+        break;
+    case Settings::Arrivals::Normal:
+        break;
+    case Settings::Arrivals::Frequent:
+        low = 60.f, high = 180.f;
+        break;
+    }
+    m_nextArrival = std::uniform_real_distribution<float>(low, high)(m_random);
+}
+
+void MainScene::applySettings()
+{
+    const Settings& settings = app().settings();
+    m_audio.setVolume(static_cast<float>(settings.volume));
+    m_audio.setMuted(settings.muted);
+    if (!m_timeScaleForced)
+        m_gateControl.setTimeScale(settings.timeScale);
+}
+
+void MainScene::settingsChanged(bool display)
+{
+    applySettings();
+    scheduleArrival();
+    if (display)
+        app().requestDisplayUpdate();
+    if (!app().saveSettings())
+        notify("Échec de l'enregistrement des paramètres : " + Settings::defaultPath().string(),
+               ui::StatusBar::Level::Error);
 }
 
 void MainScene::notify(const std::string& text, ui::StatusBar::Level level, const char* source)
@@ -301,7 +345,7 @@ void MainScene::exportJournal(const std::vector<const EventLog::Entry*>& entries
     std::string stamp = EventLog::formatTime(std::chrono::system_clock::now(), true);
     std::ranges::replace(stamp, ' ', '-');
     std::erase(stamp, ':');
-    const auto path = dial::AddressBook::defaultPath().parent_path() / ("journal-" + stamp + ".txt");
+    const auto path = dataDirectory() / ("journal-" + stamp + ".txt");
     if (EventLog::exportTo(path, entries))
         notify("Journal exporté (" + std::to_string(entries.size()) + " événements) : " + path.string(),
                ui::StatusBar::Level::Success, "JOURNAL");
@@ -521,6 +565,8 @@ void MainScene::handleEvent(const sf::Event& event)
         m_diagnosticPanel.handleEvent(event);
     if (m_sidePanel == SidePanel::Journal)
         m_journalPanel.handleEvent(event);
+    if (m_sidePanel == SidePanel::Settings)
+        m_settingsPanel.handleEvent(event);
 
     // F3 injects a random fault (hidden until a diagnostic).
     if (const auto* key = event.getIf<sf::Event::KeyPressed>(); key && key->code == sf::Keyboard::Key::F3) {
@@ -531,7 +577,9 @@ void MainScene::handleEvent(const sf::Event& event)
 
     // M mutes or restores the sound.
     if (const auto* key = event.getIf<sf::Event::KeyPressed>(); key && key->code == sf::Keyboard::Key::M) {
-        m_audio.setMuted(!m_audio.isMuted());
+        app().settings().muted = !app().settings().muted;
+        app().saveSettings();
+        applySettings();
         notify(m_audio.isMuted() ? "Son coupé (M pour le rétablir)" : "Son rétabli");
         return;
     }
@@ -556,12 +604,15 @@ void MainScene::update(float dt)
     m_audio.update(dt);
     if (m_sidePanel == SidePanel::Journal)
         m_journalPanel.update(dt);
+    if (m_sidePanel == SidePanel::Settings)
+        m_settingsPanel.update(dt);
     if (m_sidePanel == SidePanel::Diagnostic)
         m_diagnosticPanel.update(dt);
     // Random wear: a hidden fault every 15 to 40 minutes.
     m_nextFault -= dt * m_gateControl.timeScale();
     if (m_nextFault <= 0.f) {
-        m_systems.injectRandom(m_random);
+        if (app().settings().randomFaults)
+            m_systems.injectRandom(m_random);
         scheduleFault();
     }
     if (m_gateControl.isIdle()) {
@@ -600,7 +651,9 @@ void MainScene::draw(sf::RenderTarget& target) const
     }
 
     m_commandPanel.draw(target);
-    if (m_sidePanel == SidePanel::Journal) {
+    if (m_sidePanel == SidePanel::Settings) {
+        m_settingsPanel.draw(target);
+    } else if (m_sidePanel == SidePanel::Journal) {
         m_journalPanel.draw(target);
     } else if (m_sidePanel == SidePanel::Telemetry) {
         m_telemetryPanel.draw(target);

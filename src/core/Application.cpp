@@ -16,12 +16,10 @@ constexpr float MaxFrameTime = 0.1f; // avoid huge steps after a stall
 
 Application::Application(const std::filesystem::path& executablePath)
     : m_resources(executablePath)
-    , m_window(sf::VideoMode({1600u, 900u}), "Stargate Command", sf::Style::Default)
     , m_view(sf::FloatRect({0.f, 0.f}, LogicalSize))
 {
-    m_window.setFramerateLimit(60);
-    m_window.setMinimumSize(sf::Vector2u{800u, 450u});
-    updateView();
+    m_settings.load(Settings::defaultPath());
+    applyDisplay();
 
     m_scenes.push(std::make_unique<MainScene>(*this));
     m_scenes.applyPending();
@@ -32,6 +30,10 @@ int Application::run()
     sf::Clock clock;
     while (m_running && m_window.isOpen()) {
         const float dt = std::min(clock.restart().asSeconds(), MaxFrameTime);
+        if (m_displayPending) {
+            m_displayPending = false;
+            applyDisplay();
+        }
 
         processEvents();
         m_scenes.update(dt);
@@ -61,6 +63,23 @@ void Application::processEvents()
         m_scenes.handleEvent(toLogical(*event));
         m_scenes.applyPending();
     }
+}
+
+bool Application::saveSettings()
+{
+    return m_settings.save(Settings::defaultPath());
+}
+
+void Application::applyDisplay()
+{
+    if (m_settings.fullscreen) {
+        m_window.create(sf::VideoMode::getDesktopMode(), "Stargate Command", sf::Style::Default, sf::State::Fullscreen);
+    } else {
+        m_window.create(sf::VideoMode({m_settings.width, m_settings.height}), "Stargate Command", sf::Style::Default);
+        m_window.setMinimumSize(sf::Vector2u{800u, 450u});
+    }
+    m_window.setFramerateLimit(60);
+    updateView();
 }
 
 void Application::updateView()
