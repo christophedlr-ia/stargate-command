@@ -113,12 +113,13 @@ bool GateController::incoming()
     m_direction = Direction::Incoming;
     m_gate.resetChevrons();
     setState(State::Dialing);
-    message("Activation extérieure non programmée !", Severity::Warning);
     if (m_systems.hasFault(GateSystems::System::Iris)) {
-        message("Iris bloqué : fermeture automatique impossible !", Severity::Error);
+        message("Activation extérieure non programmée : iris bloqué, fermeture impossible !", Severity::Error);
     } else if (!m_gate.iris().isClosedOrClosing()) {
         m_gate.iris().close();
         message("Activation extérieure non programmée : fermeture automatique de l'iris", Severity::Warning);
+    } else {
+        message("Activation extérieure non programmée !", Severity::Warning);
     }
     return true;
 }

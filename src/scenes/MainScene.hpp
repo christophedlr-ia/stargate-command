@@ -7,7 +7,9 @@
 #include "gate/GateView.hpp"
 #include "control/Diagnostic.hpp"
 #include "scenes/DestinationDialog.hpp"
+#include "core/EventLog.hpp"
 #include "scenes/DiagnosticPanel.hpp"
+#include "scenes/JournalPanel.hpp"
 #include "scenes/TelemetryPanel.hpp"
 #include "ui/AddressDisplay.hpp"
 #include "ui/Button.hpp"
@@ -47,9 +49,13 @@ private:
     void deleteEntry();
     void saveBook();
     void scheduleArrival();
-    enum class SidePanel { Book, Compose, Diagnostic, Telemetry };
+    enum class SidePanel { Book, Compose, Diagnostic, Telemetry, Journal };
     void setSidePanel(SidePanel panel);
     void scheduleFault();
+    /// Shows a message in the status bar and records it in the event log.
+    void notify(const std::string& text, ui::StatusBar::Level level = ui::StatusBar::Level::Info,
+                const char* source = "SYSTÈME");
+    void exportJournal(const std::vector<const EventLog::Entry*>& entries);
     void onGlyph(int glyph);
     void onDial();
     void onErase();
@@ -96,6 +102,8 @@ private:
     DiagnosticPanel m_diagnosticPanel;
     control::Telemetry m_telemetry;
     TelemetryPanel m_telemetryPanel;
+    EventLog m_log;
+    JournalPanel m_journalPanel;
     dial::Address m_input; // address entered on the DHD
     SidePanel m_sidePanel = SidePanel::Book;
     float m_nextFault = 0.f; // seconds before the next random fault
