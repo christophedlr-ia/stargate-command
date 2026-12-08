@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <functional>
 #include <optional>
+#include <random>
 #include <string>
 
 namespace sgc::control {
@@ -24,7 +25,16 @@ public:
     /// A wormhole cannot be maintained longer than 38 minutes.
     static constexpr float MaxConnectionTime = 38.f * 60.f;
 
+    /// Identification code sent by travellers through an incoming wormhole.
+    struct IdCode {
+        std::string code;
+        std::string sender; // empty for an unknown code
+    };
+
     explicit GateController(gate::GateView& gate);
+
+    /// Unscheduled activation from another gate. Returns false if busy.
+    bool incoming();
 
     /// Starts dialing out. Returns false (and reports why) if the gate is busy
     /// or the address is invalid.
@@ -41,6 +51,9 @@ public:
     [[nodiscard]] std::size_t lockedCount() const { return m_locked; }
     /// Destination of the current outgoing connection, or nullptr.
     [[nodiscard]] const dial::Destination* destination() const { return m_destination ? &*m_destination : nullptr; }
+
+    /// Code received during an incoming connection, if any yet.
+    [[nodiscard]] const std::optional<IdCode>& receivedCode() const { return m_code; }
 
     /// Seconds left before the wormhole closes by itself (while connected).
     [[nodiscard]] float remainingTime() const { return m_remaining; }
@@ -66,6 +79,7 @@ private:
     void setState(State state);
     void message(const std::string& text, Severity severity = Severity::Info);
     void updateDialing(float dt);
+    void updateIncoming(float dt);
     void finish(const std::string& text, Severity severity);
 
     gate::GateView& m_gate;
@@ -79,6 +93,10 @@ private:
     float m_timer = 0.f;
     float m_remaining = 0.f;
     float m_timeScale = 1.f;
+    float m_elapsed = 0.f; // time since an incoming wormhole opened
+    int m_incomingStage = 0;
+    std::optional<IdCode> m_code;
+    std::mt19937 m_random{std::random_device{}()};
 
     std::function<const dial::Destination*(const dial::Address&)> m_resolver = dial::findDestination;
     std::function<void(const std::string&, Severity)> m_onMessage;

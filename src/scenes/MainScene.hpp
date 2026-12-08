@@ -42,6 +42,7 @@ private:
     void editEntry();
     void deleteEntry();
     void saveBook();
+    void scheduleArrival();
     void setComposeMode(bool compose);
     void onGlyph(int glyph);
     void onDial();
@@ -88,7 +89,9 @@ private:
     bool m_composeMode = false;
     float m_errorFlash = 0.f;
     ui::Button* m_irisButton = nullptr;
+    float m_nextArrival = 0.f; // seconds before the next unscheduled activation
     sf::String m_connectionText; // direction and countdown shown over the gate
+    sf::String m_codeText;       // identification code of an incoming connection
 };
 
 } // namespace sgc

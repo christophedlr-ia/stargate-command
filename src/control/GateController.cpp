@@ -8,6 +8,11 @@ using namespace dial;
 
 namespace {
 constexpr float PauseBetweenChevrons = 0.35f;
+constexpr float IncomingChevronPause = 0.25f;
+// Incoming wormhole timeline, in seconds after it opened.
+constexpr float CodeTime = 4.f;
+constexpr float ArrivalTime = 12.f;
+constexpr float RemoteCloseTime = 18.f;
 constexpr float FailureDelay = 0.8f; // pause before the chevrons release after a failure
 } // namespace
 
@@ -74,8 +79,37 @@ bool GateController::dial(const Address& address)
     return true;
 }
 
+bool GateController::incoming()
+{
+    if (m_state != State::Idle)
+        return false;
+    // The calling gate is one of the registry; its address is never revealed.
+    const auto& gates = destinations();
+    std::uniform_int_distribution<std::size_t> pick(0, gates.size() - 1);
+    m_destination = gates[pick(m_random)];
+    m_address = m_destination->address;
+    m_index = 0;
+    m_locked = 0;
+    m_step = Step::Rotate;
+    m_code.reset();
+    m_incomingStage = 0;
+    m_direction = Direction::Incoming;
+    m_gate.resetChevrons();
+    setState(State::Dialing);
+    message("Activation extérieure non programmée !", Severity::Warning);
+    if (!m_gate.iris().isClosedOrClosing()) {
+        m_gate.iris().close();
+        message("Activation extérieure non programmée : fermeture automatique de l'iris", Severity::Warning);
+    }
+    return true;
+}
+
 void GateController::abort()
 {
+    if (m_direction == Direction::Incoming && m_state != State::Idle && m_state != State::Closing) {
+        message("Impossible d'interrompre une activation entrante", Severity::Warning);
+        return;
+    }
     switch (m_state) {
     case State::Idle:
     case State::Closing:
@@ -97,12 +131,52 @@ void GateController::abort()
     }
 }
 
+void GateController::updateIncoming(float dt)
+{
+    m_elapsed += dt;
+    if (m_incomingStage == 0 && m_elapsed >= CodeTime) {
+        m_incomingStage = 1;
+        // Known codes of SGC teams and allies; sometimes an unknown one, or none.
+        static const IdCode Known[] = {{"2-7-0-4", "SG-1"}, {"5-1-9-3", "SG-3"}, {"8-6-2-5", "SG-7"},
+                                       {"3-4-0-8", "Tok'ra"}};
+        const int roll = std::uniform_int_distribution<int>(0, 9)(m_random);
+        if (roll < 6) {
+            m_code = Known[static_cast<std::size_t>(roll) % std::size(Known)];
+            message("Code d'identification reçu : " + m_code->code + " (" + m_code->sender + ")", Severity::Success);
+        } else if (roll < 8) {
+            m_code = IdCode{std::to_string(std::uniform_int_distribution<int>(1000, 9999)(m_random)), ""};
+            message("Code inconnu reçu : " + m_code->code + " : garder l'iris fermé", Severity::Error);
+        } else {
+            message("Aucun code d'identification reçu", Severity::Warning);
+        }
+    } else if (m_incomingStage == 1 && m_elapsed >= ArrivalTime) {
+        m_incomingStage = 2;
+        const bool friendly = m_code && !m_code->sender.empty();
+        const bool blocked = m_gate.iris().isClosed();
+        if (friendly && !blocked)
+            message(m_code->sender + " est rentrée à la base", Severity::Success);
+        else if (friendly)
+            message("Impacts sur l'iris : " + m_code->sender + " n'a pas pu passer !", Severity::Error);
+        else if (blocked)
+            message("Impacts sur l'iris : intrusion repoussée", Severity::Success);
+        else
+            message("Intrusion : voyageurs non identifiés en salle d'embarquement !", Severity::Error);
+    } else if (m_incomingStage == 2 && m_elapsed >= RemoteCloseTime) {
+        m_incomingStage = 3;
+        m_gate.horizon().close();
+        setState(State::Closing);
+        message("La porte distante a coupé le vortex");
+    }
+}
+
 void GateController::finish(const std::string& text, Severity severity)
 {
     m_gate.resetChevrons();
     m_locked = 0;
     m_destination.reset();
+    m_code.reset();
     setState(State::Idle);
+    m_direction = Direction::Outgoing;
     message(text, severity);
 }
 
@@ -127,11 +201,19 @@ void GateController::update(float dt)
     case State::Opening:
         if (m_gate.horizon().state() == gate::EventHorizon::State::Open) {
             m_remaining = MaxConnectionTime;
+            m_elapsed = 0.f;
             setState(State::Connected);
-            message("Vortex établi avec " + m_destination->name, Severity::Success);
+            if (m_direction == Direction::Incoming)
+                message("Vortex entrant établi : en attente du code d'identification", Severity::Warning);
+            else
+                message("Vortex établi avec " + m_destination->name, Severity::Success);
         }
         break;
     case State::Connected:
+        if (m_direction == Direction::Incoming)
+            updateIncoming(dt);
+        if (m_state != State::Connected)
+            break;
         m_remaining -= dt * m_timeScale;
         if (m_remaining <= 0.f) {
             m_remaining = 0.f;
@@ -154,6 +236,11 @@ void GateController::updateDialing(float dt)
 
     switch (m_step) {
     case Step::Rotate: {
+        if (m_direction == Direction::Incoming) {
+            // The ring does not turn for an incoming activation.
+            m_step = Step::Rotating;
+            break;
+        }
         // The ring changes direction for each symbol.
         const auto direction = m_index % 2 == 0 ? gate::GateView::Direction::CounterClockwise
                                                 : gate::GateView::Direction::Clockwise;
@@ -180,9 +267,14 @@ void GateController::updateDialing(float dt)
         if (m_gate.isEngaging())
             break;
         ++m_locked;
-        message("Chevron " + std::to_string(m_locked) + " verrouillé : "
-                + std::string(gate::glyphName(m_address[m_index])));
-        m_timer = PauseBetweenChevrons;
+        if (m_direction == Direction::Incoming) {
+            message("Chevron " + std::to_string(m_locked) + " verrouillé (activation entrante)", Severity::Warning);
+            m_timer = IncomingChevronPause;
+        } else {
+            message("Chevron " + std::to_string(m_locked) + " verrouillé : "
+                    + std::string(gate::glyphName(m_address[m_index])));
+            m_timer = PauseBetweenChevrons;
+        }
         m_step = Step::Pause;
         break;
 

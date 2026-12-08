@@ -15,6 +15,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <random>
 
 namespace sgc {
 
@@ -132,6 +133,8 @@ MainScene::MainScene(Application& app)
     // SGC_TIME_SCALE speeds up simulated durations, for testing.
     if (const char* scale = std::getenv("SGC_TIME_SCALE"))
         m_gateControl.setTimeScale(static_cast<float>(std::atof(scale)));
+
+    scheduleArrival();
 
     m_widgets = {&m_search, &m_destinations, &m_dialEntryButton, &m_addEntryButton, &m_editEntryButton, &m_deleteEntryButton, &m_dhd, &m_eraseButton, &m_abortButton};
     for (auto& button : m_commands)
@@ -258,6 +261,13 @@ void MainScene::selectEntry(std::optional<std::size_t> entry)
     }
     m_statusBar.setMessage(ui::utf8("Destination sélectionnée : " + destination.name + " ("
                                     + destination.designation + ")"));
+}
+
+void MainScene::scheduleArrival()
+{
+    // Unscheduled activations happen every 3 to 8 minutes of idle time.
+    static std::mt19937 random{std::random_device{}()};
+    m_nextArrival = std::uniform_real_distribution<float>(180.f, 480.f)(random);
 }
 
 void MainScene::saveBook()
@@ -388,14 +398,19 @@ void MainScene::onDial()
 void MainScene::syncDialingWidgets()
 {
     const bool idle = m_gateControl.isIdle();
-    const dial::Address& shown = idle ? m_input : m_gateControl.address();
+    const bool incoming = m_gateControl.direction() == control::GateController::Direction::Incoming;
+    static const dial::Address Hidden;
+    // The address of a calling gate is unknown.
+    const dial::Address& shown = idle ? m_input : incoming ? Hidden : m_gateControl.address();
 
     m_addressDisplay.setAddress(shown);
-    m_addressDisplay.setLockedCount(m_gateControl.lockedCount());
+    m_addressDisplay.setLockedCount(incoming ? 0 : m_gateControl.lockedCount());
     m_addressDisplay.setError(m_errorFlash > 0.f);
 
     std::string caption = "ADRESSE";
-    if (const auto* destination = m_gateControl.destination();
+    if (incoming && !idle)
+        caption = "ENTRANTE";
+    else if (const auto* destination = m_gateControl.destination();
         destination && m_gateControl.state() == control::GateController::State::Connected)
         caption = "VERS " + destination->name;
     else if (!idle)
@@ -420,12 +435,15 @@ void MainScene::updateGateState()
 {
     m_irisButton->setLabel(ui::utf8(m_gate.iris().isClosedOrClosing() ? "OUVRIR L'IRIS" : "FERMER L'IRIS"));
     m_connectionText.clear();
+    m_codeText.clear();
     if (m_gateControl.state() == control::GateController::State::Connected) {
         const int seconds = static_cast<int>(std::ceil(m_gateControl.remainingTime()));
         char countdown[16];
         std::snprintf(countdown, sizeof countdown, "%02d:%02d", seconds / 60, seconds % 60);
         const bool incoming = m_gateControl.direction() == control::GateController::Direction::Incoming;
-        m_connectionText = ui::utf8(std::string(incoming ? "ENTRANT" : "SORTANT") + "   FERMETURE DANS " + countdown);
+        m_connectionText = ui::utf8(std::string(incoming ? "VORTEX ENTRANT" : "VORTEX SORTANT") + "  " + countdown);
+        if (const auto& code = m_gateControl.receivedCode())
+            m_codeText = ui::utf8("CODE " + code->code + " : " + (code->sender.empty() ? "INCONNU" : code->sender));
     }
 
     const std::string state = control::GateController::describe(m_gateControl.state(), m_gateControl.direction());
@@ -448,6 +466,12 @@ void MainScene::handleEvent(const sf::Event& event)
             return;
     }
 
+    // F2 simulates an unscheduled incoming activation.
+    if (const auto* key = event.getIf<sf::Event::KeyPressed>(); key && key->code == sf::Keyboard::Key::F2) {
+        m_gateControl.incoming();
+        return;
+    }
+
     // Escape aborts dialing from anywhere.
     if (const auto* key = event.getIf<sf::Event::KeyPressed>(); key && key->code == sf::Keyboard::Key::Escape)
         m_gateControl.abort();
@@ -456,6 +480,13 @@ void MainScene::handleEvent(const sf::Event& event)
 void MainScene::update(float dt)
 {
     m_errorFlash = std::max(0.f, m_errorFlash - dt);
+    if (m_gateControl.isIdle()) {
+        m_nextArrival -= dt * m_gateControl.timeScale();
+        if (m_nextArrival <= 0.f) {
+            m_gateControl.incoming();
+            scheduleArrival();
+        }
+    }
     m_deleteConfirm = std::max(0.f, m_deleteConfirm - dt);
     m_dialog.update(dt);
     m_gateControl.update(dt);
@@ -477,8 +508,11 @@ void MainScene::draw(sf::RenderTarget& target) const
     m_addressDisplay.draw(target);
     if (!m_connectionText.isEmpty()) {
         const auto area = m_gatePanel.contentArea();
-        ui::drawText(target, m_font, m_connectionText, theme::FontNormal,
-                     {area.position.x + area.size.x - 4.f, area.position.y + 12.f}, theme::Accent, ui::Align::Right);
+        // Top left corner, clear of the gate's top chevron.
+        ui::drawText(target, m_font, m_connectionText, theme::FontNormal, {area.position.x + 4.f, area.position.y + 12.f},
+                     theme::Accent);
+        ui::drawText(target, m_font, m_codeText, theme::FontSmall, {area.position.x + 4.f, area.position.y + 38.f},
+                     theme::TextDim);
     }
 
     m_commandPanel.draw(target);
