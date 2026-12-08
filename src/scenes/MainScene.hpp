@@ -3,7 +3,7 @@
 #include "core/Scene.hpp"
 #include "dial/Address.hpp"
 #include "dial/AddressBook.hpp"
-#include "dial/Dialer.hpp"
+#include "control/GateController.hpp"
 #include "gate/GateView.hpp"
 #include "scenes/DestinationDialog.hpp"
 #include "ui/AddressDisplay.hpp"
@@ -83,7 +83,7 @@ private:
     std::filesystem::path m_bookPath;
     float m_deleteConfirm = 0.f; // > 0 while a second click confirms the deletion
 
-    dial::Dialer m_dialer;
+    control::GateController m_gateControl;
     dial::Address m_input; // address entered on the DHD
     bool m_composeMode = false;
     float m_errorFlash = 0.f;
