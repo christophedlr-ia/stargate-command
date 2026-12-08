@@ -9,11 +9,13 @@
 namespace sgc {
 
 namespace {
-constexpr sf::Vector2f DialogSize{680.f, 430.f};
+constexpr sf::Vector2f DialogSize{900.f, 640.f};
 constexpr float FieldHeight = 40.f;
 constexpr float LabelHeight = 26.f;
 constexpr float ButtonHeight = 46.f;
 constexpr float Gap = 12.f;
+constexpr float AddressHeight = 52.f;
+constexpr float InfoHeight = 24.f;
 
 std::string toStd(const sf::String& text)
 {
@@ -28,6 +30,7 @@ DestinationDialog::DestinationDialog(const sf::Font& font)
     , m_name(font, ui::utf8("Nom de la destination"))
     , m_designation(font, ui::utf8("Désignation (ex. P3X-774)"))
     , m_addressDisplay(font)
+    , m_keyboard(font)
     , m_saveButton(font, ui::utf8("ENREGISTRER"), ui::Button::Style::Accent)
     , m_cancelButton(font, ui::utf8("ANNULER"))
 {
@@ -35,6 +38,13 @@ DestinationDialog::DestinationDialog(const sf::Font& font)
     m_designation.setMaxLength(16);
     m_saveButton.setOnClick([this] { save(); });
     m_cancelButton.setOnClick([this] { close(); });
+    m_keyboard.setOnGlyph([this](int glyph) { appendGlyph(glyph); });
+    m_keyboard.setOnErase([this] {
+        if (!m_address.empty())
+            m_address.pop_back();
+        setAddress(m_address);
+    });
+    m_keyboard.setOnClear([this] { setAddress({}); });
     layout();
 }
 
@@ -44,12 +54,17 @@ void DestinationDialog::layout()
     m_panel.setBounds({origin, DialogSize});
     const auto area = m_panel.contentArea();
 
+    // Name and designation side by side, then the address and its keyboard.
+    const float columnWidth = (area.size.x - Gap) / 2.f;
     float y = area.position.y + LabelHeight;
-    m_name.setBounds({{area.position.x, y}, {area.size.x, FieldHeight}});
+    m_name.setBounds({{area.position.x, y}, {columnWidth, FieldHeight}});
+    m_designation.setBounds({{area.position.x + columnWidth + Gap, y}, {columnWidth, FieldHeight}});
     y += FieldHeight + Gap + LabelHeight;
-    m_designation.setBounds({{area.position.x, y}, {area.size.x, FieldHeight}});
-    y += FieldHeight + Gap + LabelHeight;
-    m_addressDisplay.setBounds({{area.position.x, y}, {area.size.x, 52.f}});
+    m_addressDisplay.setBounds({{area.position.x, y}, {area.size.x, AddressHeight}});
+    y += AddressHeight + Gap;
+
+    const float keyboardBottom = area.position.y + area.size.y - ButtonHeight - Gap - InfoHeight - Gap;
+    m_keyboard.setBounds({{area.position.x, y}, {area.size.x, keyboardBottom - y}});
 
     const float buttonWidth = (area.size.x - Gap) / 2.f;
     const float buttonsY = area.position.y + area.size.y - ButtonHeight;
@@ -62,12 +77,30 @@ void DestinationDialog::open(const std::string& title, const dial::Destination& 
     m_panel.setTitle(ui::utf8(title));
     m_name.setText(ui::utf8(initial.name));
     m_designation.setText(ui::utf8(initial.designation));
-    m_address = initial.address;
-    m_addressDisplay.setAddress(m_address);
-    m_error.clear();
+    setAddress(initial.address);
     m_name.setFocused(true);
     m_designation.setFocused(false);
     m_open = true;
+}
+
+void DestinationDialog::setAddress(dial::Address address)
+{
+    m_address = std::move(address);
+    m_addressDisplay.setAddress(m_address);
+    m_addressDisplay.setError(false);
+    m_keyboard.setAddress(m_address);
+    m_error.clear();
+}
+
+void DestinationDialog::appendGlyph(int glyph)
+{
+    if (const auto error = dial::checkAppend(m_address, glyph); error != dial::AddressError::None) {
+        m_error = ui::utf8(dial::describe(error));
+        m_addressDisplay.setError(true);
+        return;
+    }
+    m_address.push_back(glyph);
+    setAddress(m_address);
 }
 
 void DestinationDialog::save()
@@ -106,6 +139,7 @@ void DestinationDialog::handleEvent(const sf::Event& event)
 
     m_name.handleEvent(event);
     m_designation.handleEvent(event);
+    m_keyboard.handleEvent(event);
     m_saveButton.handleEvent(event);
     m_cancelButton.handleEvent(event);
 }
@@ -129,20 +163,25 @@ void DestinationDialog::draw(sf::RenderTarget& target) const
     const auto area = m_panel.contentArea();
     auto label = [&](const sf::FloatRect& field, const char* text) {
         ui::drawText(target, m_font, ui::utf8(text), theme::FontSmall,
-                     {area.position.x, field.position.y - LabelHeight / 2.f}, theme::TextDim);
+                     {field.position.x, field.position.y - LabelHeight / 2.f}, theme::TextDim);
     };
     label(m_name.bounds(), "NOM");
     label(m_designation.bounds(), "DÉSIGNATION");
-    label(m_addressDisplay.bounds(), "ADRESSE (saisie sur le DHD ou chargée depuis le répertoire)");
+    label(m_addressDisplay.bounds(), "ADRESSE (cliquez les glyphes, ORIGINE termine l'adresse)");
 
     m_name.draw(target);
     m_designation.draw(target);
     m_addressDisplay.draw(target);
+    m_keyboard.draw(target);
 
+    // Information line: the error if any, otherwise the hovered glyph's name.
+    const float infoY = m_saveButton.bounds().position.y - Gap - InfoHeight / 2.f;
     if (!m_error.isEmpty()) {
-        const float y = m_saveButton.bounds().position.y - Gap - 10.f;
         ui::drawText(target, m_font, ui::elide(m_font, m_error, theme::FontSmall, area.size.x), theme::FontSmall,
-                     {area.position.x, y}, theme::Danger);
+                     {area.position.x, infoY}, theme::Danger);
+    } else if (const int glyph = m_keyboard.hoveredGlyph(); glyph >= 0) {
+        ui::drawText(target, m_font, ui::utf8("GLYPHE : " + std::string(gate::glyphName(glyph))),
+                     theme::FontSmall, {area.position.x, infoY}, theme::TextDim);
     }
     m_saveButton.draw(target);
     m_cancelButton.draw(target);
