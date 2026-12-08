@@ -1,17 +1,15 @@
 #include "scenes/MainScene.hpp"
 
 #include "core/Application.hpp"
+#include "gate/GateTheme.hpp"
 #include "ui/Draw.hpp"
 #include "ui/Theme.hpp"
 
-#include <SFML/Graphics/CircleShape.hpp>
 #include <SFML/Graphics/RectangleShape.hpp>
 #include <SFML/Graphics/VertexArray.hpp>
 
 #include <algorithm>
 #include <cctype>
-#include <cmath>
-#include <cstdint>
 
 namespace sgc {
 
@@ -25,6 +23,7 @@ constexpr float SideWidth = 580.f;
 constexpr float CommandHeight = 222.f;
 constexpr float ButtonHeight = 46.f;
 constexpr float SearchHeight = 40.f;
+constexpr float GateHintHeight = 28.f;
 
 std::string lowerAscii(std::string text)
 {
@@ -50,6 +49,7 @@ MainScene::MainScene(Application& app)
     , m_search(m_font, ui::utf8("Rechercher une destination..."))
     , m_destinations(m_font)
     , m_statusBar(m_font)
+    , m_demo(m_gate)
 {
     // Placeholder data until the address book (F3) is implemented.
     m_allDestinations = {
@@ -82,6 +82,10 @@ MainScene::MainScene(Application& app)
             ui::StatusBar::Level::Warning);
     });
 
+    m_demo.setOnMessage([this](const std::string& text) {
+        m_statusBar.setMessage(ui::utf8(text), ui::StatusBar::Level::Info);
+    });
+
     m_widgets.push_back(&m_search);
     m_widgets.push_back(&m_destinations);
     for (auto& button : m_commands)
@@ -109,6 +113,12 @@ void MainScene::layout()
 
     m_gatePanel.setBounds({{Margin, HeaderBottom + Margin},
                            {sideX - 2.f * Margin, contentBottom - HeaderBottom - Margin}});
+
+    const auto gateArea = m_gatePanel.contentArea();
+    const float gateRadius = std::min(gateArea.size.x, gateArea.size.y - GateHintHeight) / 2.f
+                             / gate::geometry::ChevronExtent;
+    m_gate.setGeometry({gateArea.getCenter().x, gateArea.position.y + (gateArea.size.y - GateHintHeight) / 2.f},
+                       gateRadius);
 
     m_commandPanel.setBounds({{sideX, HeaderBottom + Margin}, {SideWidth, CommandHeight}});
     const auto commandArea = m_commandPanel.contentArea();
@@ -163,13 +173,70 @@ void MainScene::handleEvent(const sf::Event& event)
     for (auto* widget : m_widgets) {
         const bool consumed = widget->handleEvent(event);
         if (consumed && !broadcast)
-            break;
+            return;
     }
+
+    if (const auto* key = event.getIf<sf::Event::KeyPressed>())
+        handleDemoKey(*key);
+}
+
+bool MainScene::handleDemoKey(const sf::Event::KeyPressed& key)
+{
+    // Temporary controls to exercise the gate renderer until dialing (F2) exists.
+    switch (key.code) {
+    case sf::Keyboard::Key::D:
+        m_demo.start();
+        return true;
+    case sf::Keyboard::Key::V:
+        if (m_gate.horizon().isActive()) {
+            m_gate.horizon().close();
+            m_statusBar.setMessage(ui::utf8("Coupure du vortex"));
+        } else {
+            m_gate.horizon().open();
+            m_statusBar.setMessage(ui::utf8("Ouverture du vortex"));
+        }
+        return true;
+    case sf::Keyboard::Key::C:
+        for (int slot = 0; slot < gate::GateView::ChevronCount; ++slot) {
+            if (m_gate.chevronState(slot) == gate::GateView::ChevronState::Off) {
+                m_gate.engageChevron(slot);
+                break;
+            }
+        }
+        return true;
+    case sf::Keyboard::Key::R:
+        m_demo.reset();
+        m_statusBar.setMessage(ui::utf8("Porte réinitialisée"));
+        return true;
+    case sf::Keyboard::Key::Left:
+        m_gate.rotateBy(-1);
+        return true;
+    case sf::Keyboard::Key::Right:
+        m_gate.rotateBy(1);
+        return true;
+    default:
+        return false;
+    }
+}
+
+void MainScene::updateGateState()
+{
+    const auto state = m_gate.horizon().state();
+    if (state == gate::EventHorizon::State::Opening || state == gate::EventHorizon::State::Open)
+        m_statusBar.setState(ui::utf8("PORTE : VORTEX ÉTABLI"));
+    else if (state == gate::EventHorizon::State::Closing)
+        m_statusBar.setState(ui::utf8("PORTE : FERMETURE"));
+    else if (m_demo.isRunning() || m_gate.isRotating())
+        m_statusBar.setState(ui::utf8("PORTE : NUMÉROTATION"));
+    else
+        m_statusBar.setState(ui::utf8("PORTE : AU REPOS"));
 }
 
 void MainScene::update(float dt)
 {
-    m_time += dt;
+    m_demo.update(dt);
+    m_gate.update(dt);
+    updateGateState();
     for (auto* widget : m_widgets)
         widget->update(dt);
     m_statusBar.update(dt);
@@ -181,7 +248,13 @@ void MainScene::draw(sf::RenderTarget& target) const
     drawHeader(target);
 
     m_gatePanel.draw(target);
-    drawGatePlaceholder(target);
+    m_gate.draw(target);
+    const auto gateArea = m_gatePanel.contentArea();
+    ui::drawText(target, m_font,
+                 ui::utf8("DÉMO   [D] séquence   [C] chevron   [V] vortex   [Gauche][Droite] rotation   [R] réinitialiser"),
+                 theme::FontSmall,
+                 {gateArea.getCenter().x, gateArea.position.y + gateArea.size.y - GateHintHeight / 2.f},
+                 theme::TextDim, ui::Align::Center);
 
     m_commandPanel.draw(target);
     m_destinationPanel.draw(target);
@@ -235,45 +308,6 @@ void MainScene::drawHeader(sf::RenderTarget& target) const
     ui::drawText(target, m_font, "STARGATE COMMAND", theme::FontTitle, {Margin, midY}, theme::Accent);
     ui::drawText(target, m_font, ui::utf8("CONTRÔLE DE LA PORTE  //  v" SGC_VERSION), theme::FontNormal,
                  {size.x - Margin, midY}, theme::TextDim, ui::Align::Right);
-}
-
-void MainScene::drawGatePlaceholder(sf::RenderTarget& target) const
-{
-    const auto area = m_gatePanel.contentArea();
-    const sf::Vector2f center = area.getCenter();
-    const float radius = std::min(area.size.x, area.size.y) * 0.42f;
-
-    // Reticle: concentric rings and cross-hair, waiting for the gate renderer (F1).
-    for (const float factor : {1.f, 0.8f, 0.55f}) {
-        sf::CircleShape ring(radius * factor, 120);
-        ring.setOrigin({radius * factor, radius * factor});
-        ring.setPosition(center);
-        ring.setFillColor(sf::Color::Transparent);
-        ring.setOutlineColor(theme::FrameDim);
-        ring.setOutlineThickness(1.f);
-        target.draw(ring);
-    }
-
-    sf::VertexArray cross(sf::PrimitiveType::Lines);
-    cross.append({{center.x - radius * 1.1f, center.y}, theme::FrameDim});
-    cross.append({{center.x + radius * 1.1f, center.y}, theme::FrameDim});
-    cross.append({{center.x, center.y - radius * 1.1f}, theme::FrameDim});
-    cross.append({{center.x, center.y + radius * 1.1f}, theme::FrameDim});
-    target.draw(cross);
-
-    // Rotating scan line to show the loop is alive.
-    const float angle = m_time * 0.8f;
-    sf::VertexArray scan(sf::PrimitiveType::Lines);
-    scan.append({center, theme::Frame});
-    scan.append({{center.x + std::cos(angle) * radius, center.y + std::sin(angle) * radius},
-                 sf::Color(theme::Frame.r, theme::Frame.g, theme::Frame.b, 0)});
-    target.draw(scan);
-
-    const float pulse = 0.5f + 0.5f * std::sin(m_time * 2.f);
-    sf::Color textColor = theme::Accent;
-    textColor.a = static_cast<std::uint8_t>(120.f + 135.f * pulse);
-    ui::drawText(target, m_font, ui::utf8("MODULE DE RENDU EN ATTENTE"), theme::FontLarge, center,
-                 textColor, ui::Align::Center);
 }
 
 } // namespace sgc
