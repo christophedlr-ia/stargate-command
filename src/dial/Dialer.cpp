@@ -1,0 +1,164 @@
+#include "dial/Dialer.hpp"
+
+#include "gate/Glyphs.hpp"
+
+namespace sgc::dial {
+
+namespace {
+constexpr float PauseBetweenChevrons = 0.35f;
+constexpr float FailureDelay = 0.8f; // pause before the chevrons release after a failure
+} // namespace
+
+Dialer::Dialer(gate::GateView& gate)
+    : m_gate(gate)
+{
+}
+
+void Dialer::message(const std::string& text, Severity severity)
+{
+    if (m_onMessage)
+        m_onMessage(text, severity);
+}
+
+bool Dialer::dial(const Address& address)
+{
+    if (m_state != State::Idle) {
+        message("La porte est déjà en service", Severity::Warning);
+        return false;
+    }
+    if (const AddressError error = validate(address); error != AddressError::None) {
+        message(describe(error), Severity::Error);
+        return false;
+    }
+
+    m_address = address;
+    m_destination = findDestination(address);
+    m_index = 0;
+    m_locked = 0;
+    m_step = Step::Rotate;
+    m_state = State::Dialing;
+    m_gate.resetChevrons();
+    message("Séquence de numérotation engagée");
+    return true;
+}
+
+void Dialer::abort()
+{
+    switch (m_state) {
+    case State::Idle:
+    case State::Closing:
+        break;
+    case State::Dialing:
+    case State::Failing:
+        m_gate.stopRotation();
+        m_gate.resetChevrons();
+        m_locked = 0;
+        m_state = State::Idle;
+        message("Numérotation interrompue", Severity::Warning);
+        break;
+    case State::Connecting:
+    case State::Connected:
+        m_gate.horizon().close();
+        m_state = State::Closing;
+        message("Coupure du vortex");
+        break;
+    }
+}
+
+void Dialer::finish(const std::string& text, Severity severity)
+{
+    m_gate.resetChevrons();
+    m_locked = 0;
+    m_destination = nullptr;
+    m_state = State::Idle;
+    message(text, severity);
+}
+
+void Dialer::update(float dt)
+{
+    switch (m_state) {
+    case State::Idle:
+        break;
+    case State::Dialing:
+        updateDialing(dt);
+        break;
+    case State::Failing:
+        // Wait for the master chevron to fall back, then release everything.
+        if (m_gate.isEngaging())
+            break;
+        m_timer -= dt;
+        if (m_timer <= 0.f)
+            finish("Chevron " + std::to_string(m_address.size())
+                       + " non verrouillé : aucune porte ne répond à cette adresse",
+                   Severity::Error);
+        break;
+    case State::Connecting:
+        if (m_gate.horizon().state() == gate::EventHorizon::State::Open) {
+            m_state = State::Connected;
+            message("Vortex établi avec " + m_destination->name, Severity::Success);
+        }
+        break;
+    case State::Connected:
+        break;
+    case State::Closing:
+        if (!m_gate.horizon().isActive())
+            finish("Vortex fermé", Severity::Info);
+        break;
+    }
+}
+
+void Dialer::updateDialing(float dt)
+{
+    const auto length = static_cast<int>(m_address.size());
+    const bool last = m_index + 1 == m_address.size();
+
+    switch (m_step) {
+    case Step::Rotate: {
+        // The ring changes direction for each symbol.
+        const auto direction = m_index % 2 == 0 ? gate::GateView::Direction::CounterClockwise
+                                                : gate::GateView::Direction::Clockwise;
+        m_gate.rotateToGlyph(m_address[m_index], direction);
+        m_step = Step::Rotating;
+        break;
+    }
+
+    case Step::Rotating:
+        if (m_gate.isRotating())
+            break;
+        if (last && m_destination == nullptr) {
+            // No gate at the other end: the master chevron engages but cannot lock.
+            m_gate.engageMaster();
+            m_timer = FailureDelay;
+            m_state = State::Failing;
+            break;
+        }
+        m_gate.engageChevron(gate::GateView::chevronSlot(static_cast<int>(m_index), length));
+        m_step = Step::Engaging;
+        break;
+
+    case Step::Engaging:
+        if (m_gate.isEngaging())
+            break;
+        ++m_locked;
+        message("Chevron " + std::to_string(m_locked) + " verrouillé : "
+                + std::string(gate::glyphName(m_address[m_index])));
+        m_timer = PauseBetweenChevrons;
+        m_step = Step::Pause;
+        break;
+
+    case Step::Pause:
+        m_timer -= dt;
+        if (m_timer > 0.f)
+            break;
+        if (last) {
+            m_gate.horizon().open();
+            m_state = State::Connecting;
+        } else {
+            ++m_index;
+            m_step = Step::Rotate;
+        }
+        break;
+    }
+}
+
+} // namespace sgc::dial

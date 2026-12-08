@@ -1,9 +1,12 @@
 #pragma once
 
 #include "core/Scene.hpp"
+#include "dial/Address.hpp"
+#include "dial/Dialer.hpp"
 #include "gate/GateView.hpp"
-#include "scenes/GateDemo.hpp"
+#include "ui/AddressDisplay.hpp"
 #include "ui/Button.hpp"
+#include "ui/DhdWidget.hpp"
 #include "ui/ListBox.hpp"
 #include "ui/Panel.hpp"
 #include "ui/StatusBar.hpp"
@@ -15,7 +18,8 @@
 
 namespace sgc {
 
-/// Main control room screen: gate view, command panel, destination list and status bar.
+/// Main control room screen: gate view with the address being dialed, command
+/// panel, and a side panel showing either the destination list or the DHD.
 class MainScene : public Scene {
 public:
     explicit MainScene(Application& app);
@@ -25,16 +29,18 @@ public:
     void draw(sf::RenderTarget& target) const override;
 
 private:
-    struct Destination {
-        std::string name;
-        std::string designation;
-    };
-
     void layout();
-    void addCommand(const std::string& label, ui::Button::Style style, std::function<void()> action);
+    ui::Button& addCommand(const std::string& label, ui::Button::Style style, std::function<void()> action);
     void refreshDestinations();
     void notAvailable(const std::string& module, const std::string& feature);
-    bool handleDemoKey(const sf::Event::KeyPressed& key);
+
+    // Manual dialing
+    void setComposeMode(bool compose);
+    void onGlyph(int glyph);
+    void onDial();
+    void onErase();
+    void rejectInput(const std::string& reason);
+    void syncDialingWidgets();
     void updateGateState();
 
     void drawBackground(sf::RenderTarget& target) const;
@@ -44,19 +50,28 @@ private:
 
     ui::Panel m_gatePanel;
     gate::GateView m_gate;
+    ui::AddressDisplay m_addressDisplay;
     ui::Panel m_commandPanel;
     ui::Panel m_destinationPanel;
     ui::TextField m_search;
     ui::ListBox m_destinations;
+    ui::Panel m_composePanel;
+    ui::DhdWidget m_dhd;
+    ui::Button m_eraseButton;
+    ui::Button m_abortButton;
     ui::StatusBar m_statusBar;
-    GateDemo m_demo;
     std::vector<std::unique_ptr<ui::Button>> m_commands;
+    ui::Button* m_composeButton = nullptr;
 
     /// Widgets receiving events, in priority order.
     std::vector<ui::Widget*> m_widgets;
 
-    std::vector<Destination> m_allDestinations;
-    std::vector<std::size_t> m_filtered; // indices into m_allDestinations
+    std::vector<std::size_t> m_filtered; // indices into dial::destinations()
+
+    dial::Dialer m_dialer;
+    dial::Address m_input; // address entered on the DHD
+    bool m_composeMode = false;
+    float m_errorFlash = 0.f;
 };
 
 } // namespace sgc

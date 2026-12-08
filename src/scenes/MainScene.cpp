@@ -1,7 +1,9 @@
 #include "scenes/MainScene.hpp"
 
 #include "core/Application.hpp"
+#include "dial/GateNetwork.hpp"
 #include "gate/GateTheme.hpp"
+#include "gate/Glyphs.hpp"
 #include "ui/Draw.hpp"
 #include "ui/Theme.hpp"
 
@@ -23,7 +25,10 @@ constexpr float SideWidth = 580.f;
 constexpr float CommandHeight = 222.f;
 constexpr float ButtonHeight = 46.f;
 constexpr float SearchHeight = 40.f;
-constexpr float GateHintHeight = 28.f;
+constexpr float Gap = 12.f;
+constexpr float AddressHeight = 56.f; // address slots under the gate
+constexpr float KeyHelpHeight = 22.f;
+constexpr float ErrorFlashDuration = 1.2f;
 
 std::string lowerAscii(std::string text)
 {
@@ -38,71 +43,96 @@ std::string toStd(const sf::String& text)
     return {bytes.begin(), bytes.end()};
 }
 
+ui::StatusBar::Level toLevel(dial::Dialer::Severity severity)
+{
+    switch (severity) {
+    case dial::Dialer::Severity::Success:
+        return ui::StatusBar::Level::Success;
+    case dial::Dialer::Severity::Warning:
+        return ui::StatusBar::Level::Warning;
+    case dial::Dialer::Severity::Error:
+        return ui::StatusBar::Level::Error;
+    case dial::Dialer::Severity::Info:
+        break;
+    }
+    return ui::StatusBar::Level::Info;
+}
+
 } // namespace
 
 MainScene::MainScene(Application& app)
     : Scene(app)
     , m_font(app.resources().font())
     , m_gatePanel(m_font, ui::utf8("PORTE DES ÉTOILES"))
+    , m_addressDisplay(m_font)
     , m_commandPanel(m_font, ui::utf8("COMMANDES"))
     , m_destinationPanel(m_font, ui::utf8("DESTINATIONS"))
     , m_search(m_font, ui::utf8("Rechercher une destination..."))
     , m_destinations(m_font)
+    , m_composePanel(m_font, ui::utf8("COMPOSITION MANUELLE"))
+    , m_eraseButton(m_font, ui::utf8("EFFACER"))
+    , m_abortButton(m_font, ui::utf8("ABANDON"), ui::Button::Style::Danger)
     , m_statusBar(m_font)
-    , m_demo(m_gate)
+    , m_dialer(m_gate)
 {
-    // Placeholder data until the address book (F3) is implemented.
-    m_allDestinations = {
-        {"Abydos", "P2X-555"},  {"Chulak", "P3X-403"},    {"Dakara", "P5C-353"},
-        {"Tollana", "P3X-562"}, {"Langara", "P2C-257"},   {"Cimmeria", "P3X-984"},
-        {"Edora", "P5C-768"},   {"Heliopolis", "P8X-412"}, {"Kheb", "P4X-347"},
-        {"Orban", "P2X-338"},   {"Vagon Brei", "P3X-439"}, {"Argos", "P3X-8596"},
-        {"Juna", "P3X-866"},    {"Euronda", "P3X-367"},
-    };
-
-    addCommand("COMPOSER", ui::Button::Style::Accent, [this] { notAvailable("Composer", "F2"); });
+    m_composeButton = &addCommand("COMPOSER", ui::Button::Style::Accent,
+                                  [this] { setComposeMode(!m_composeMode); });
     addCommand("RÉPERTOIRE", ui::Button::Style::Normal, [this] { notAvailable("Répertoire", "F3"); });
     addCommand("DIAGNOSTIC", ui::Button::Style::Normal, [this] { notAvailable("Diagnostic", "F5"); });
     addCommand("TÉLÉMÉTRIE", ui::Button::Style::Normal, [this] { notAvailable("Télémétrie", "F6"); });
     addCommand("PARAMÈTRES", ui::Button::Style::Normal, [this] { notAvailable("Paramètres", "F9"); });
     addCommand("QUITTER", ui::Button::Style::Danger, [this] { this->app().quit(); });
 
+    // Destination list (provisional until the address book, F3).
     m_search.setMaxLength(32);
     m_search.setOnChange([this](const sf::String&) { refreshDestinations(); });
-
     m_destinations.setEmptyText(ui::utf8("Aucune destination"));
     m_destinations.setOnSelect([this](std::size_t row) {
-        const auto& d = m_allDestinations[m_filtered[row]];
+        const auto& d = dial::destinations()[m_filtered[row]];
         m_statusBar.setMessage(ui::utf8("Destination sélectionnée : " + d.name + " (" + d.designation + ")"));
     });
     m_destinations.setOnActivate([this](std::size_t row) {
-        const auto& d = m_allDestinations[m_filtered[row]];
+        const auto& d = dial::destinations()[m_filtered[row]];
         m_statusBar.setMessage(
             ui::utf8("Numérotation automatique vers " + d.name + " indisponible (F3)"),
             ui::StatusBar::Level::Warning);
     });
 
-    m_demo.setOnMessage([this](const std::string& text) {
-        m_statusBar.setMessage(ui::utf8(text), ui::StatusBar::Level::Info);
+    // Manual dialing.
+    m_dhd.setOnGlyph([this](int glyph) { onGlyph(glyph); });
+    m_dhd.setOnDial([this] { onDial(); });
+    m_dhd.setOnErase([this] { onErase(); });
+    m_dhd.setOnAbort([this] { m_dialer.abort(); });
+    m_eraseButton.setOnClick([this] {
+        if (m_dialer.isIdle()) {
+            m_input.clear();
+            m_statusBar.setMessage(ui::utf8("Adresse effacée"));
+        }
+    });
+    m_abortButton.setOnClick([this] { m_dialer.abort(); });
+    m_dialer.setOnMessage([this](const std::string& text, dial::Dialer::Severity severity) {
+        m_statusBar.setMessage(ui::utf8(text), toLevel(severity));
     });
 
-    m_widgets.push_back(&m_search);
-    m_widgets.push_back(&m_destinations);
+    m_widgets = {&m_search, &m_destinations, &m_dhd, &m_eraseButton, &m_abortButton};
     for (auto& button : m_commands)
         m_widgets.push_back(button.get());
 
     layout();
     refreshDestinations();
-    m_statusBar.setState(ui::utf8("PORTE : AU REPOS"));
+    setComposeMode(false);
+    syncDialingWidgets();
+    updateGateState();
     m_statusBar.setMessage(ui::utf8("Système en ligne. Bienvenue au SGC."), ui::StatusBar::Level::Success);
 }
 
-void MainScene::addCommand(const std::string& label, ui::Button::Style style,
-                           std::function<void()> action)
+ui::Button& MainScene::addCommand(const std::string& label, ui::Button::Style style,
+                                  std::function<void()> action)
 {
     auto button = std::make_unique<ui::Button>(m_font, ui::utf8(label), style);
     button->setOnClick(std::move(action));
     m_commands.push_back(std::move(button));
+    return *m_commands.back();
 }
 
 void MainScene::layout()
@@ -111,33 +141,46 @@ void MainScene::layout()
     const float contentBottom = size.y - StatusHeight - Margin;
     const float sideX = size.x - Margin - SideWidth;
 
+    // Gate panel: the gate, then the address slots underneath.
     m_gatePanel.setBounds({{Margin, HeaderBottom + Margin},
                            {sideX - 2.f * Margin, contentBottom - HeaderBottom - Margin}});
-
     const auto gateArea = m_gatePanel.contentArea();
-    const float gateRadius = std::min(gateArea.size.x, gateArea.size.y - GateHintHeight) / 2.f
-                             / gate::geometry::ChevronExtent;
-    m_gate.setGeometry({gateArea.getCenter().x, gateArea.position.y + (gateArea.size.y - GateHintHeight) / 2.f},
-                       gateRadius);
+    const float gateHeight = gateArea.size.y - AddressHeight - Gap;
+    const float gateRadius = std::min(gateArea.size.x, gateHeight) / 2.f / gate::geometry::ChevronExtent;
+    m_gate.setGeometry({gateArea.getCenter().x, gateArea.position.y + gateHeight / 2.f}, gateRadius);
+    m_addressDisplay.setBounds({{gateArea.position.x + 10.f, gateArea.position.y + gateArea.size.y - AddressHeight},
+                                {gateArea.size.x - 20.f, AddressHeight}});
 
+    // Command buttons, two per row.
     m_commandPanel.setBounds({{sideX, HeaderBottom + Margin}, {SideWidth, CommandHeight}});
     const auto commandArea = m_commandPanel.contentArea();
-    const float gap = 12.f;
-    const float buttonWidth = (commandArea.size.x - gap) / 2.f;
+    const float buttonWidth = (commandArea.size.x - Gap) / 2.f;
     for (std::size_t i = 0; i < m_commands.size(); ++i) {
         const float column = static_cast<float>(i % 2);
         const float row = static_cast<float>(i / 2);
-        m_commands[i]->setBounds({{commandArea.position.x + column * (buttonWidth + gap),
-                                   commandArea.position.y + row * (ButtonHeight + gap)},
+        m_commands[i]->setBounds({{commandArea.position.x + column * (buttonWidth + Gap),
+                                   commandArea.position.y + row * (ButtonHeight + Gap)},
                                   {buttonWidth, ButtonHeight}});
     }
 
-    const float destinationTop = HeaderBottom + Margin + CommandHeight + Margin;
-    m_destinationPanel.setBounds({{sideX, destinationTop}, {SideWidth, contentBottom - destinationTop}});
+    // Side panel: destination list or DHD, at the same place.
+    const float sideTop = HeaderBottom + Margin + CommandHeight + Margin;
+    const sf::FloatRect sideBounds({sideX, sideTop}, {SideWidth, contentBottom - sideTop});
+    m_destinationPanel.setBounds(sideBounds);
     const auto listArea = m_destinationPanel.contentArea();
     m_search.setBounds({listArea.position, {listArea.size.x, SearchHeight}});
-    m_destinations.setBounds({{listArea.position.x, listArea.position.y + SearchHeight + gap},
-                              {listArea.size.x, listArea.size.y - SearchHeight - gap}});
+    m_destinations.setBounds({{listArea.position.x, listArea.position.y + SearchHeight + Gap},
+                              {listArea.size.x, listArea.size.y - SearchHeight - Gap}});
+
+    m_composePanel.setBounds(sideBounds);
+    const auto composeArea = m_composePanel.contentArea();
+    const float buttonsY = composeArea.position.y + composeArea.size.y - ButtonHeight;
+    const float dhdHeight = composeArea.size.y - ButtonHeight - KeyHelpHeight - Gap;
+    const float dhdSize = std::min(composeArea.size.x, dhdHeight);
+    m_dhd.setBounds({{composeArea.getCenter().x - dhdSize / 2.f, composeArea.position.y + (dhdHeight - dhdSize) / 2.f},
+                     {dhdSize, dhdSize}});
+    m_eraseButton.setBounds({{composeArea.position.x, buttonsY}, {buttonWidth, ButtonHeight}});
+    m_abortButton.setBounds({{composeArea.position.x + buttonWidth + Gap, buttonsY}, {buttonWidth, ButtonHeight}});
 
     m_statusBar.setBounds({{0.f, size.y - StatusHeight}, {size.x, StatusHeight}});
 }
@@ -145,11 +188,12 @@ void MainScene::layout()
 void MainScene::refreshDestinations()
 {
     const std::string query = lowerAscii(toStd(m_search.text()));
+    const auto& all = dial::destinations();
 
     m_filtered.clear();
     std::vector<ui::ListBox::Item> items;
-    for (std::size_t i = 0; i < m_allDestinations.size(); ++i) {
-        const auto& d = m_allDestinations[i];
+    for (std::size_t i = 0; i < all.size(); ++i) {
+        const auto& d = all[i];
         if (!query.empty() && lowerAscii(d.name).find(query) == std::string::npos
             && lowerAscii(d.designation).find(query) == std::string::npos)
             continue;
@@ -165,6 +209,119 @@ void MainScene::notAvailable(const std::string& module, const std::string& featu
                            ui::StatusBar::Level::Warning);
 }
 
+void MainScene::setComposeMode(bool compose)
+{
+    m_composeMode = compose;
+    m_search.setVisible(!compose);
+    m_destinations.setVisible(!compose);
+    m_dhd.setVisible(compose);
+    m_eraseButton.setVisible(compose);
+    m_abortButton.setVisible(compose);
+    m_composeButton->setLabel(ui::utf8(compose ? "DESTINATIONS" : "COMPOSER"));
+
+    m_search.setFocused(false);
+    m_destinations.setFocused(false);
+    m_dhd.setFocused(compose); // keyboard dialing right away
+}
+
+void MainScene::rejectInput(const std::string& reason)
+{
+    m_errorFlash = ErrorFlashDuration;
+    m_statusBar.setMessage(ui::utf8(reason), ui::StatusBar::Level::Warning);
+}
+
+void MainScene::onGlyph(int glyph)
+{
+    if (!m_dialer.isIdle()) {
+        rejectInput("Porte en service : utiliser ABANDON pour interrompre");
+        return;
+    }
+    if (const auto error = dial::checkAppend(m_input, glyph); error != dial::AddressError::None) {
+        rejectInput(dial::describe(error));
+        return;
+    }
+    m_input.push_back(glyph);
+    m_errorFlash = 0.f;
+    const std::string position = std::to_string(m_input.size());
+    if (glyph == gate::PointOfOrigin)
+        m_statusBar.setMessage(ui::utf8("Point d'origine saisi : adresse prête, appuyer sur le bouton central"));
+    else
+        m_statusBar.setMessage(ui::utf8("Symbole " + position + " : " + std::string(gate::glyphName(glyph))));
+}
+
+void MainScene::onErase()
+{
+    if (m_dialer.isIdle() && !m_input.empty()) {
+        m_input.pop_back();
+        m_errorFlash = 0.f;
+    }
+}
+
+void MainScene::onDial()
+{
+    if (!m_dialer.isIdle()) {
+        rejectInput("Porte en service : utiliser ABANDON pour interrompre");
+        return;
+    }
+    if (const auto error = dial::validate(m_input); error != dial::AddressError::None) {
+        rejectInput(dial::describe(error));
+        return;
+    }
+    m_dialer.dial(m_input);
+}
+
+void MainScene::syncDialingWidgets()
+{
+    const bool idle = m_dialer.isIdle();
+    const dial::Address& shown = idle ? m_input : m_dialer.address();
+
+    m_addressDisplay.setAddress(shown);
+    m_addressDisplay.setLockedCount(m_dialer.lockedCount());
+    m_addressDisplay.setError(m_errorFlash > 0.f);
+
+    std::string caption = "ADRESSE";
+    if (const auto* destination = m_dialer.destination();
+        destination && m_dialer.state() == dial::Dialer::State::Connected)
+        caption = "VERS " + destination->name;
+    else if (!idle)
+        caption = "NUMÉROTATION";
+    m_addressDisplay.setCaption(ui::utf8(caption));
+
+    m_dhd.clearLit();
+    for (const int glyph : shown)
+        m_dhd.setLit(glyph, true);
+    m_dhd.setDialReady(idle && dial::isComplete(m_input));
+    m_dhd.setDialActive(!idle);
+
+    m_eraseButton.setEnabled(idle && !m_input.empty());
+    m_abortButton.setEnabled(!idle && m_dialer.state() != dial::Dialer::State::Closing);
+}
+
+void MainScene::updateGateState()
+{
+    std::string state = "AU REPOS";
+    switch (m_dialer.state()) {
+    case dial::Dialer::State::Idle:
+        break;
+    case dial::Dialer::State::Dialing:
+        state = "NUMÉROTATION";
+        break;
+    case dial::Dialer::State::Failing:
+        state = "ÉCHEC DU VERROUILLAGE";
+        break;
+    case dial::Dialer::State::Connecting:
+        state = "OUVERTURE DU VORTEX";
+        break;
+    case dial::Dialer::State::Connected:
+        state = "VORTEX ÉTABLI";
+        break;
+    case dial::Dialer::State::Closing:
+        state = "FERMETURE";
+        break;
+    }
+    m_statusBar.setState(ui::utf8("PORTE : " + state));
+}
+
 void MainScene::handleEvent(const sf::Event& event)
 {
     // Clicks must reach every widget so they can update their focus.
@@ -176,66 +333,17 @@ void MainScene::handleEvent(const sf::Event& event)
             return;
     }
 
-    if (const auto* key = event.getIf<sf::Event::KeyPressed>())
-        handleDemoKey(*key);
-}
-
-bool MainScene::handleDemoKey(const sf::Event::KeyPressed& key)
-{
-    // Temporary controls to exercise the gate renderer until dialing (F2) exists.
-    switch (key.code) {
-    case sf::Keyboard::Key::D:
-        m_demo.start();
-        return true;
-    case sf::Keyboard::Key::V:
-        if (m_gate.horizon().isActive()) {
-            m_gate.horizon().close();
-            m_statusBar.setMessage(ui::utf8("Coupure du vortex"));
-        } else {
-            m_gate.horizon().open();
-            m_statusBar.setMessage(ui::utf8("Ouverture du vortex"));
-        }
-        return true;
-    case sf::Keyboard::Key::C:
-        for (int slot = 0; slot < gate::GateView::ChevronCount; ++slot) {
-            if (m_gate.chevronState(slot) == gate::GateView::ChevronState::Off) {
-                m_gate.engageChevron(slot);
-                break;
-            }
-        }
-        return true;
-    case sf::Keyboard::Key::R:
-        m_demo.reset();
-        m_statusBar.setMessage(ui::utf8("Porte réinitialisée"));
-        return true;
-    case sf::Keyboard::Key::Left:
-        m_gate.rotateBy(-1);
-        return true;
-    case sf::Keyboard::Key::Right:
-        m_gate.rotateBy(1);
-        return true;
-    default:
-        return false;
-    }
-}
-
-void MainScene::updateGateState()
-{
-    const auto state = m_gate.horizon().state();
-    if (state == gate::EventHorizon::State::Opening || state == gate::EventHorizon::State::Open)
-        m_statusBar.setState(ui::utf8("PORTE : VORTEX ÉTABLI"));
-    else if (state == gate::EventHorizon::State::Closing)
-        m_statusBar.setState(ui::utf8("PORTE : FERMETURE"));
-    else if (m_demo.isRunning() || m_gate.isRotating())
-        m_statusBar.setState(ui::utf8("PORTE : NUMÉROTATION"));
-    else
-        m_statusBar.setState(ui::utf8("PORTE : AU REPOS"));
+    // Escape aborts dialing from anywhere.
+    if (const auto* key = event.getIf<sf::Event::KeyPressed>(); key && key->code == sf::Keyboard::Key::Escape)
+        m_dialer.abort();
 }
 
 void MainScene::update(float dt)
 {
-    m_demo.update(dt);
+    m_errorFlash = std::max(0.f, m_errorFlash - dt);
+    m_dialer.update(dt);
     m_gate.update(dt);
+    syncDialingWidgets();
     updateGateState();
     for (auto* widget : m_widgets)
         widget->update(dt);
@@ -249,15 +357,20 @@ void MainScene::draw(sf::RenderTarget& target) const
 
     m_gatePanel.draw(target);
     m_gate.draw(target);
-    const auto gateArea = m_gatePanel.contentArea();
-    ui::drawText(target, m_font,
-                 ui::utf8("DÉMO   [D] séquence   [C] chevron   [V] vortex   [Gauche][Droite] rotation   [R] réinitialiser"),
-                 theme::FontSmall,
-                 {gateArea.getCenter().x, gateArea.position.y + gateArea.size.y - GateHintHeight / 2.f},
-                 theme::TextDim, ui::Align::Center);
+    m_addressDisplay.draw(target);
 
     m_commandPanel.draw(target);
-    m_destinationPanel.draw(target);
+    if (m_composeMode) {
+        m_composePanel.draw(target);
+        const auto area = m_composePanel.contentArea();
+        ui::drawText(target, m_font,
+                     ui::utf8("Clavier : flèches, Espace, Entrée, Retour arrière, Échap"),
+                     theme::FontSmall,
+                     {area.getCenter().x, area.position.y + area.size.y - ButtonHeight - Gap / 2.f - KeyHelpHeight / 2.f},
+                     theme::TextDim, ui::Align::Center);
+    } else {
+        m_destinationPanel.draw(target);
+    }
     for (const auto* widget : m_widgets)
         widget->draw(target);
 
