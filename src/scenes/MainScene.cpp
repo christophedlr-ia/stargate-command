@@ -377,7 +377,7 @@ void MainScene::addEntry()
         notify(("Destination ajoutée : " + entry.name), ui::StatusBar::Level::Success, "RÉPERTOIRE");
         return std::string{};
     });
-    // The address is the one entered on the DHD (or loaded from a selection).
+    // Starts from the address entered on the DHD, if any; editable on the glyph keyboard.
     m_dialog.open("NOUVELLE DESTINATION", {"", "", m_input});
 }
 
@@ -396,8 +396,7 @@ void MainScene::editEntry()
         notify(("Destination modifiée : " + entry.name), ui::StatusBar::Level::Success, "RÉPERTOIRE");
         return std::string{};
     });
-    // The input holds the entry's address, possibly modified on the DHD since.
-    m_dialog.open("MODIFIER : " + current.name, {current.name, current.designation, m_input});
+    m_dialog.open("MODIFIER : " + current.name, current);
 }
 
 void MainScene::deleteEntry()

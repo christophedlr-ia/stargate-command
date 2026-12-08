@@ -3,6 +3,7 @@
 #include "dial/GateNetwork.hpp"
 #include "ui/AddressDisplay.hpp"
 #include "ui/Button.hpp"
+#include "ui/GlyphKeyboard.hpp"
 #include "ui/Panel.hpp"
 #include "ui/TextField.hpp"
 
@@ -11,9 +12,9 @@
 
 namespace sgc {
 
-/// Modal dialog editing a destination's name and designation. The address
-/// comes from the DHD input and is only displayed here. Drawn over the main
-/// screen, which keeps running behind it.
+/// Modal dialog editing a destination's name, designation and address. The
+/// address is typed on a glyph keyboard. Drawn over the main screen, which
+/// keeps running behind it.
 class DestinationDialog {
 public:
     /// Returns an error message (UTF-8), or an empty string when saved.
@@ -35,12 +36,15 @@ public:
 private:
     void layout();
     void save();
+    void appendGlyph(int glyph);
+    void setAddress(dial::Address address);
 
     const sf::Font& m_font;
     ui::Panel m_panel;
     ui::TextField m_name;
     ui::TextField m_designation;
     ui::AddressDisplay m_addressDisplay;
+    ui::GlyphKeyboard m_keyboard;
     ui::Button m_saveButton;
     ui::Button m_cancelButton;
 
