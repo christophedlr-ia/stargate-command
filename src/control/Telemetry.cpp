@@ -19,10 +19,9 @@ constexpr float Lag[] = {0.6f, 6.f, 1.2f};
 constexpr float Noise[] = {0.8f, 0.15f, 0.6f};
 } // namespace
 
-Telemetry::Telemetry(const GateController& controller, const GateSystems& systems, const gate::GateView& gate)
+Telemetry::Telemetry(const GateController& controller, const GateSystems& systems)
     : m_controller(controller)
     , m_systems(systems)
-    , m_gate(gate)
 {
 }
 
@@ -37,29 +36,24 @@ std::array<float, Telemetry::ChannelCount> Telemetry::targets() const
     const bool weakPower = m_systems.hasFault(GateSystems::System::Power);
     const float locked = static_cast<float>(m_controller.lockedCount());
 
-    float energy = 2.f;
+    const float energy = m_controller.power().delivered();
     float temperature = 22.f;
     float stability = 0.f;
     switch (m_controller.state()) {
     case State::Idle:
         break;
     case State::Maintenance:
-        energy = 12.f;
         temperature = 30.f;
         break;
     case State::Dialing:
     case State::Failing:
-        // Each locked chevron draws more power; an incoming call is powered remotely.
-        energy = incoming ? 6.f + 2.f * locked : 18.f + 8.f * locked;
         temperature = 32.f + 2.f * locked;
         break;
     case State::Opening:
-        energy = incoming ? 30.f : 100.f;
         temperature = 70.f;
         stability = 70.f;
         break;
     case State::Connected: {
-        energy = incoming ? 12.f : 72.f;
         temperature = incoming ? 45.f : 62.f;
         // The wormhole weakens during its last five minutes.
         const float remaining = m_controller.remainingTime();
@@ -67,19 +61,16 @@ std::array<float, Telemetry::ChannelCount> Telemetry::targets() const
         break;
     }
     case State::Closing:
-        energy = 20.f;
         temperature = 50.f;
         stability = 20.f;
         break;
     }
-    if (m_gate.iris().state() == gate::Iris::State::Closing || m_gate.iris().state() == gate::Iris::State::Opening)
-        energy += 4.f; // hydraulics
     if (weakPower) {
-        energy = std::min(energy, 45.f);
-        temperature += 18.f; // unstable generator runs hot
+        temperature += 18.f; // unstable transformer runs hot
         if (stability > 0.f)
             stability -= 25.f;
     }
+    stability = std::max(0.f, stability - 70.f * m_controller.starvation());
     return {energy, temperature, stability};
 }
 

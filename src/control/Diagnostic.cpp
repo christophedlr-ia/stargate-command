@@ -22,7 +22,7 @@ Diagnostic::Diagnostic(gate::GateView& gate, GateSystems& systems, GateControlle
     , m_systems(systems)
     , m_controller(controller)
 {
-    const char* names[] = {"Alimentation (générateur au naquadah)", "Moteur de rotation de l'anneau",
+    const char* names[] = {"Alimentation (transformateur principal)", "Moteur de rotation de l'anneau",
                            "Verrous des 9 chevrons", "Iris", "Capteurs et récepteur de codes"};
     for (std::size_t i = 0; i < m_tests.size(); ++i)
         m_tests[i].name = names[i];
@@ -36,6 +36,10 @@ void Diagnostic::message(const std::string& text, Severity severity)
 
 bool Diagnostic::start()
 {
+    if (m_mode == Mode::Idle && !m_controller.power().hasMainPower()) {
+        message("Diagnostic impossible : alimentation coupée", Severity::Warning);
+        return false;
+    }
     if (m_mode != Mode::Idle || !m_controller.beginMaintenance()) {
         message("Diagnostic impossible : la porte doit être au repos", Severity::Warning);
         return false;

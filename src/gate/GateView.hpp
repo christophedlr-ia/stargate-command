@@ -39,6 +39,8 @@ public:
     /// Turns the ring by a number of glyph positions (positive: clockwise).
     void rotateBy(int glyphs);
     void stopRotation();
+    /// Slows the ring down (1: normal speed).
+    void setRotationSpeed(float speed) { m_rotationSpeed = speed; }
     [[nodiscard]] bool isRotating() const { return m_rotating; }
     /// Glyph currently closest to the master chevron.
     [[nodiscard]] int glyphAtTop() const;
@@ -91,6 +93,7 @@ private:
     float m_rotationDelta = 0.f;
     float m_rotationTime = 0.f;
     float m_rotationDuration = 0.f;
+    float m_rotationSpeed = 1.f;
 
     sf::VertexArray m_outer{sf::PrimitiveType::Triangles};
     sf::VertexArray m_symbols{sf::PrimitiveType::Triangles}; // centred on (0, 0), rotated at draw

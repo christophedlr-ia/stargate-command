@@ -13,6 +13,7 @@
 #include "core/EventLog.hpp"
 #include "scenes/DiagnosticPanel.hpp"
 #include "scenes/JournalPanel.hpp"
+#include "scenes/PowerPanel.hpp"
 #include "scenes/SettingsPanel.hpp"
 #include "scenes/TelemetryPanel.hpp"
 #include "ui/AddressDisplay.hpp"
@@ -52,8 +53,11 @@ private:
     void deleteEntry(std::size_t index);
     void saveBook();
     void scheduleArrival();
-    enum class SidePanel { Compose, Diagnostic, Telemetry, Journal, Settings };
+    enum class SidePanel { Compose, Diagnostic, Telemetry, Journal, Power, Settings };
     void setSidePanel(SidePanel panel);
+    void schedulePowerIncidents();
+    void updatePower(float dt);
+    void crankIris(bool close);
     void scheduleFault();
     void applySettings();
     void settingsChanged(bool display);
@@ -70,6 +74,7 @@ private:
 
     void drawBackground(sf::RenderTarget& target) const;
     void drawHeader(sf::RenderTarget& target) const;
+    void drawEmergencyLight(sf::RenderTarget& target) const;
 
     const sf::Font& m_font;
 
@@ -97,6 +102,7 @@ private:
     bool m_escapeHeld = false;
 
     control::GateSystems m_systems;
+    control::PowerSystem m_power;
     control::GateController m_gateControl;
     control::Diagnostic m_diagnostic;
     DiagnosticPanel m_diagnosticPanel;
@@ -106,6 +112,11 @@ private:
     audio::AudioEngine m_audio;
     audio::GateSounds m_gateSounds;
     JournalPanel m_journalPanel;
+    PowerPanel m_powerPanel;
+    Settings::Arrivals m_powerIncidents{}; // frequency in use
+    bool m_mainPower = true; // last known state
+    float m_emergency = 0.f; // emergency lighting, 0 to 1
+    float m_time = 0.f;
     SettingsPanel m_settingsPanel;
     bool m_timeScaleForced = false; // SGC_TIME_SCALE overrides the setting
     dial::Address m_input; // address entered on the DHD

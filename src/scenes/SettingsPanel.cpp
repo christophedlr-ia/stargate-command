@@ -90,6 +90,14 @@ SettingsPanel::SettingsPanel(const sf::Font& font, Settings& settings)
     addRow("PANNES ALÉATOIRES", [this] { return std::string(yesNo(m_settings.randomFaults)); },
            [this](int) { m_settings.randomFaults = !m_settings.randomFaults; });
 
+    addRow("INCIDENTS ÉLECTRIQUES", [this] {
+        static const char* names[] = {"JAMAIS", "RARES", "NORMAUX", "FRÉQUENTS"};
+        return std::string(names[static_cast<int>(m_settings.powerIncidents)]);
+    }, [this](int step) {
+        const int next = std::clamp(static_cast<int>(m_settings.powerIncidents) + step, 0, 3);
+        m_settings.powerIncidents = static_cast<Settings::Arrivals>(next);
+    });
+
     m_defaultsButton.setOnClick([this] {
         const bool displayChanged = m_settings.width != Settings{}.width || m_settings.height != Settings{}.height
                                     || m_settings.fullscreen != Settings{}.fullscreen;

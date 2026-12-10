@@ -333,7 +333,7 @@ void GateView::buildLamps()
 void GateView::update(float dt)
 {
     if (m_rotating) {
-        m_rotationTime = std::min(m_rotationTime + dt, m_rotationDuration);
+        m_rotationTime = std::min(m_rotationTime + dt * m_rotationSpeed, m_rotationDuration);
         const float p = m_rotationTime / m_rotationDuration;
         const float eased = 0.5f - 0.5f * std::cos(p * Pi); // accelerate, then decelerate
         m_ringAngle = m_rotationFrom + m_rotationDelta * eased;

@@ -2,6 +2,8 @@
 
 #include "gate/Glyphs.hpp"
 
+#include <algorithm>
+
 namespace sgc::control {
 
 using namespace dial;
@@ -15,12 +17,94 @@ constexpr float CodeTime = 4.f;
 constexpr float ArrivalTime = 12.f;
 constexpr float RemoteCloseTime = 18.f;
 constexpr float FailureDelay = 0.8f; // pause before the chevrons release after a failure
+constexpr float OpeningPower = 100.f;
+constexpr float OpeningReserve = 6.f;      // seconds the opening power must be available
+constexpr float DialingStarvationTime = 2.f; // dialing without half its power
+constexpr float CollapseTime = 5.f;          // outgoing wormhole without any power
 } // namespace
 
-GateController::GateController(gate::GateView& gate, GateSystems& systems)
+GateController::GateController(gate::GateView& gate, GateSystems& systems, PowerSystem& power)
     : m_gate(gate)
     , m_systems(systems)
+    , m_power(power)
 {
+}
+
+float GateController::addressFactor() const
+{
+    // Leaving the galaxy takes far more power.
+    return m_address.size() >= 9 ? 1.5f : m_address.size() == 8 ? 1.25f : 1.f;
+}
+
+float GateController::powerDemand() const
+{
+    const bool remote = m_direction == Direction::Incoming; // powered by the calling gate
+    const float locked = static_cast<float>(m_locked);
+    float power = 2.f;
+    switch (m_state) {
+    case State::Idle:
+        break;
+    case State::Maintenance:
+        power = 12.f;
+        break;
+    case State::Dialing:
+    case State::Failing:
+        power = remote ? 6.f + locked : 18.f + 6.f * locked;
+        break;
+    case State::Opening:
+        power = remote ? 30.f : OpeningPower * addressFactor();
+        break;
+    case State::Connected:
+        power = remote ? 12.f : 60.f * addressFactor();
+        break;
+    case State::Closing:
+        power = 15.f;
+        break;
+    }
+    const auto iris = m_gate.iris().state();
+    if (m_power.hasMainPower() && (iris == gate::Iris::State::Closing || iris == gate::Iris::State::Opening))
+        power += 4.f; // hydraulics
+    return power;
+}
+
+float GateController::starvation() const
+{
+    return m_state == State::Connected ? std::min(1.f, m_starved / CollapseTime) : 0.f;
+}
+
+void GateController::updatePower(float dt)
+{
+    m_gate.iris().setPowered(m_power.hasMainPower());
+
+    const bool outgoing = m_direction == Direction::Outgoing;
+    const float ratio = m_power.ratio();
+    m_gate.setRotationSpeed(m_state == State::Dialing && outgoing ? std::clamp(ratio, 0.25f, 1.f) : 1.f);
+
+    if (!outgoing || (m_state != State::Dialing && m_state != State::Connected)) {
+        m_starved = 0.f;
+        m_unstable = false;
+        return;
+    }
+    if (m_state == State::Dialing) {
+        m_starved = ratio < 0.5f ? m_starved + dt : 0.f;
+        if (m_starved >= DialingStarvationTime) {
+            m_gate.stopRotation();
+            finish("Numérotation interrompue : alimentation insuffisante", Severity::Error);
+        }
+        return;
+    }
+    m_starved = ratio < 0.99f ? m_starved + (1.f - ratio) * dt : std::max(0.f, m_starved - dt);
+    if (m_starved <= 0.f)
+        m_unstable = false;
+    if (m_starved > 0.f && !m_unstable) {
+        m_unstable = true;
+        message("Vortex instable : alimentation insuffisante !", Severity::Warning);
+    }
+    if (m_starved >= CollapseTime) {
+        m_gate.horizon().close();
+        setState(State::Closing);
+        message("Le vortex s'est effondré faute d'énergie", Severity::Error);
+    }
 }
 
 bool GateController::beginMaintenance()
@@ -84,12 +168,18 @@ bool GateController::dial(const Address& address)
         return false;
     }
 
+    if (!m_power.canSupply(powerDemand() + 18.f, 5.f)) {
+        message("Alimentation insuffisante pour numéroter", Severity::Error);
+        return false;
+    }
+
     m_address = address;
     const Destination* destination = m_resolver ? m_resolver(address) : nullptr;
     m_destination = destination ? std::optional<Destination>(*destination) : std::nullopt;
     m_index = 0;
     m_locked = 0;
     m_step = Step::Rotate;
+    m_starved = 0.f;
     m_direction = Direction::Outgoing;
     m_gate.resetChevrons();
     setState(State::Dialing);
@@ -116,6 +206,11 @@ bool GateController::incoming()
     setState(State::Dialing);
     if (m_systems.hasFault(GateSystems::System::Iris)) {
         message("Activation extérieure non programmée : iris bloqué, fermeture impossible !", Severity::Error);
+    } else if (!m_power.hasMainPower()) {
+        if (!m_gate.iris().isClosed())
+            message("Activation extérieure sans courant : fermer l'iris à la main !", Severity::Error);
+        else
+            message("Activation extérieure non programmée !", Severity::Warning);
     } else if (!m_gate.iris().isClosedOrClosing()) {
         m_gate.iris().close();
         message("Activation extérieure non programmée : fermeture automatique de l'iris", Severity::Warning);
@@ -208,6 +303,7 @@ void GateController::finish(const std::string& text, Severity severity)
 
 void GateController::update(float dt)
 {
+    updatePower(dt);
     switch (m_state) {
     case State::Idle:
     case State::Maintenance:
@@ -294,7 +390,9 @@ void GateController::updateDialing(float dt)
             m_failure = chevron + "verrou défectueux";
         else if (last && !m_destination)
             m_failure = chevron + "aucune porte ne répond à cette adresse";
-        else if (last && m_systems.hasFault(GateSystems::System::Power))
+        else if (last && m_direction == Direction::Outgoing
+                 && (m_systems.hasFault(GateSystems::System::Power)
+                     || !m_power.canSupply(OpeningPower * addressFactor(), OpeningReserve)))
             m_failure = chevron + "puissance insuffisante pour établir le vortex";
         if (!m_failure.empty()) {
             // The chevron engages but cannot lock.

@@ -16,6 +16,7 @@ struct Settings {
     float timeScale = 1.f; // speeds up simulated durations
     Arrivals arrivals = Arrivals::Normal;
     bool randomFaults = true;
+    Arrivals powerIncidents = Arrivals::Normal; // same frequency scale
 
     [[nodiscard]] static std::filesystem::path defaultPath();
 
