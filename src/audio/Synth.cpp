@@ -422,6 +422,29 @@ Samples dhdKey()
     return toSamples(b, 0.5f);
 }
 
+Samples breaker()
+{
+    Buffer b(frames(0.8f), 0.f);
+    Noise noise;
+    addClick(b, 0, 0.03f, 1500.f, 0.6f, noise);
+    addThump(b, 0, 180.f, 45.f, 0.7f, 1.f);
+    addRing(b, 0, 320.f, 0.4f, 0.2f);
+    fadeEdges(b);
+    return toSamples(b, 0.8f);
+}
+
+Samples generatorHum()
+{
+    // Whole number of cycles of every partial: loops without a crossfade.
+    Buffer b(frames(2.f), 0.f);
+    for (std::size_t i = 0; i < b.size(); ++i) {
+        const float t = static_cast<float>(i) / Rate;
+        b[i] = (std::sin(Pi2 * 90.f * t) + 0.5f * std::sin(Pi2 * 180.f * t) + 0.2f * std::sin(Pi2 * 455.f * t))
+               * (0.85f + 0.15f * std::sin(Pi2 * 2.f * t));
+    }
+    return toSamples(b, 0.2f);
+}
+
 Samples errorBuzz()
 {
     Buffer b(frames(0.35f), 0.f);

@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
@@ -28,7 +29,9 @@ constexpr float Margin = 20.f;
 constexpr float HeaderBottom = 64.f;
 constexpr float StatusHeight = 44.f;
 constexpr float SideWidth = 580.f;
-constexpr float CommandHeight = 222.f;
+constexpr float CommandHeight = 226.f;
+constexpr float CommandButtonHeight = 36.f;
+constexpr float CommandGap = 8.f;
 constexpr float ButtonHeight = 46.f;
 constexpr float Gap = 12.f;
 constexpr float AddressHeight = 56.f; // address slots under the gate
@@ -64,13 +67,14 @@ MainScene::MainScene(Application& app)
     , m_eraseButton(m_font, ui::utf8("EFFACER"))
     , m_abortButton(m_font, ui::utf8("ABANDON"), ui::Button::Style::Danger)
     , m_statusBar(m_font)
-    , m_gateControl(m_gate, m_systems)
+    , m_gateControl(m_gate, m_systems, m_power)
     , m_diagnostic(m_gate, m_systems, m_gateControl)
     , m_diagnosticPanel(m_font, m_diagnostic, m_systems)
-    , m_telemetry(m_gateControl, m_systems, m_gate)
+    , m_telemetry(m_gateControl, m_systems)
     , m_telemetryPanel(m_font, m_telemetry)
     , m_gateSounds(m_audio, m_gate, m_gateControl)
     , m_journalPanel(m_font, m_log)
+    , m_powerPanel(m_font, m_power)
     , m_settingsPanel(m_font, app.settings())
 {
     addCommand("COMPOSER", ui::Button::Style::Accent, [this] { setSidePanel(SidePanel::Compose); });
@@ -78,11 +82,16 @@ MainScene::MainScene(Application& app)
     addCommand("JOURNAL", ui::Button::Style::Normal, [this] { setSidePanel(SidePanel::Journal); });
     addCommand("DIAGNOSTIC", ui::Button::Style::Normal, [this] { setSidePanel(SidePanel::Diagnostic); });
     addCommand("TÉLÉMÉTRIE", ui::Button::Style::Normal, [this] { setSidePanel(SidePanel::Telemetry); });
+    addCommand("ÉNERGIE", ui::Button::Style::Normal, [this] { setSidePanel(SidePanel::Power); });
     addCommand("PARAMÈTRES", ui::Button::Style::Normal, [this] { setSidePanel(SidePanel::Settings); });
     m_irisButton = &addCommand("FERMER L'IRIS", ui::Button::Style::Normal, [this] {
         auto& iris = m_gate.iris();
         if (m_systems.hasFault(control::GateSystems::System::Iris)) {
             notify("L'iris ne répond pas", ui::StatusBar::Level::Error, "PORTE");
+            return;
+        }
+        if (!m_power.hasMainPower()) {
+            rejectInput("Iris sans courant : utiliser la commande manuelle du panneau ÉNERGIE");
             return;
         }
         iris.toggle();
@@ -130,6 +139,12 @@ MainScene::MainScene(Application& app)
     m_gateControl.setOnMessage([this](const std::string& text, control::GateController::Severity severity) {
         notify(text, toLevel(severity), "PORTE");
     });
+
+    m_power.setOnMessage([this](const std::string& text, control::PowerSystem::Severity severity) {
+        notify(text, static_cast<ui::StatusBar::Level>(severity), "ÉNERGIE");
+    });
+    m_powerPanel.setOnCrank([this](bool close) { crankIris(close); });
+    schedulePowerIncidents();
 
     // SGC_TIME_SCALE speeds up simulated durations, for testing; it takes
     // precedence over the setting.
@@ -189,8 +204,8 @@ void MainScene::layout()
         const float column = static_cast<float>(i % 3);
         const float row = static_cast<float>(i / 3);
         m_commands[i]->setBounds({{commandArea.position.x + column * (buttonWidth + Gap),
-                                   commandArea.position.y + row * (ButtonHeight + Gap)},
-                                  {buttonWidth, ButtonHeight}});
+                                   commandArea.position.y + row * (CommandButtonHeight + CommandGap)},
+                                  {buttonWidth, CommandButtonHeight}});
     }
 
     // Side panels, all at the same place.
@@ -200,6 +215,7 @@ void MainScene::layout()
     m_diagnosticPanel.setBounds(sideBounds);
     m_telemetryPanel.setBounds(sideBounds);
     m_journalPanel.setBounds(sideBounds);
+    m_powerPanel.setBounds(sideBounds);
     m_settingsPanel.setBounds(sideBounds);
     const auto composeArea = m_composePanel.contentArea();
     const float buttonsY = composeArea.position.y + composeArea.size.y - ButtonHeight;
@@ -267,6 +283,8 @@ void MainScene::settingsChanged(bool display)
 {
     applySettings();
     scheduleArrival();
+    if (app().settings().powerIncidents != m_powerIncidents)
+        schedulePowerIncidents();
     if (display)
         app().requestDisplayUpdate();
     if (!app().saveSettings())
@@ -292,6 +310,58 @@ void MainScene::exportJournal(const std::vector<const EventLog::Entry*>& entries
                ui::StatusBar::Level::Success, "JOURNAL");
     else
         notify("Échec de l'export du journal : " + path.string(), ui::StatusBar::Level::Error, "JOURNAL");
+}
+
+void MainScene::schedulePowerIncidents()
+{
+    m_powerIncidents = app().settings().powerIncidents;
+    switch (m_powerIncidents) {
+    case Settings::Arrivals::Never:
+        m_power.setIncidentDelay(std::numeric_limits<float>::infinity(), std::numeric_limits<float>::infinity());
+        break;
+    case Settings::Arrivals::Rare:
+        m_power.setIncidentDelay(2400.f, 4800.f);
+        break;
+    case Settings::Arrivals::Normal:
+        m_power.setIncidentDelay(1200.f, 2400.f);
+        break;
+    case Settings::Arrivals::Frequent:
+        m_power.setIncidentDelay(480.f, 900.f);
+        break;
+    }
+}
+
+void MainScene::updatePower(float dt)
+{
+    m_power.setTransformerFault(m_systems.hasFault(control::GateSystems::System::Power));
+    m_power.update(dt, m_gateControl.timeScale(), m_gateControl.powerDemand());
+
+    const bool mainPower = m_power.hasMainPower();
+    if (mainPower != m_mainPower)
+        m_audio.play(audio::AudioEngine::Sfx::Breaker);
+    m_mainPower = mainPower;
+    m_audio.setLoop(audio::AudioEngine::Loop::GeneratorHum,
+                    m_power.generator() != control::PowerSystem::Generator::Off);
+    const float target = mainPower ? 0.f : 1.f;
+    m_emergency += std::clamp(target - m_emergency, -2.f * dt, 2.f * dt);
+}
+
+void MainScene::crankIris(bool close)
+{
+    if (m_power.hasMainPower())
+        return;
+    if (m_systems.hasFault(control::GateSystems::System::Iris)) {
+        notify("Iris bloqué : la manivelle ne tourne pas", ui::StatusBar::Level::Error, "PORTE");
+        return;
+    }
+    auto& iris = m_gate.iris();
+    if (iris.state() == (close ? gate::Iris::State::Closed : gate::Iris::State::Open)) {
+        notify(close ? "L'iris est déjà fermé" : "L'iris est déjà ouvert");
+        return;
+    }
+    iris.crank(close);
+    notify(close ? "Fermeture manuelle de l'iris" : "Ouverture manuelle de l'iris", ui::StatusBar::Level::Info,
+           "PORTE");
 }
 
 void MainScene::scheduleFault()
@@ -503,8 +573,16 @@ void MainScene::handleEvent(const sf::Event& event)
         m_diagnosticPanel.handleEvent(event);
     if (m_sidePanel == SidePanel::Journal)
         m_journalPanel.handleEvent(event);
+    if (m_sidePanel == SidePanel::Power)
+        m_powerPanel.handleEvent(event);
     if (m_sidePanel == SidePanel::Settings)
         m_settingsPanel.handleEvent(event);
+
+    // F4 triggers a power incident.
+    if (const auto* key = event.getIf<sf::Event::KeyPressed>(); key && key->code == sf::Keyboard::Key::F4) {
+        m_power.triggerIncident();
+        return;
+    }
 
     // F3 injects a random fault (hidden until a diagnostic).
     if (const auto* key = event.getIf<sf::Event::KeyPressed>(); key && key->code == sf::Keyboard::Key::F3) {
@@ -542,6 +620,8 @@ void MainScene::update(float dt)
     m_audio.update(dt);
     if (m_sidePanel == SidePanel::Journal)
         m_journalPanel.update(dt);
+    if (m_sidePanel == SidePanel::Power)
+        m_powerPanel.update(dt);
     if (m_sidePanel == SidePanel::Settings)
         m_settingsPanel.update(dt);
     if (m_sidePanel == SidePanel::Diagnostic)
@@ -562,6 +642,8 @@ void MainScene::update(float dt)
     }
     m_bookWindow.update(dt);
     m_dialog.update(dt);
+    m_time += dt;
+    updatePower(dt);
     m_gateControl.update(dt);
     m_gate.update(dt);
     syncDialingWidgets();
@@ -589,7 +671,9 @@ void MainScene::draw(sf::RenderTarget& target) const
     }
 
     m_commandPanel.draw(target);
-    if (m_sidePanel == SidePanel::Settings) {
+    if (m_sidePanel == SidePanel::Power) {
+        m_powerPanel.draw(target);
+    } else if (m_sidePanel == SidePanel::Settings) {
         m_settingsPanel.draw(target);
     } else if (m_sidePanel == SidePanel::Journal) {
         m_journalPanel.draw(target);
@@ -609,6 +693,7 @@ void MainScene::draw(sf::RenderTarget& target) const
     for (const auto* widget : m_widgets)
         widget->draw(target);
 
+    drawEmergencyLight(target);
     m_statusBar.draw(target);
     m_bookWindow.draw(target);
     m_dialog.draw(target);
@@ -635,6 +720,16 @@ void MainScene::drawBackground(sf::RenderTarget& target) const
     target.draw(grid);
 }
 
+void MainScene::drawEmergencyLight(sf::RenderTarget& target) const
+{
+    if (m_emergency <= 0.f)
+        return;
+    const float pulse = 0.5f + 0.5f * std::sin(m_time * 3.f);
+    sf::RectangleShape light(Application::LogicalSize);
+    light.setFillColor(sf::Color(150, 0, 0, static_cast<std::uint8_t>(m_emergency * (30.f + 30.f * pulse))));
+    target.draw(light);
+}
+
 void MainScene::drawHeader(sf::RenderTarget& target) const
 {
     const sf::Vector2f size = Application::LogicalSize;
@@ -658,6 +753,14 @@ void MainScene::drawHeader(sf::RenderTarget& target) const
     ui::drawText(target, m_font, "STARGATE COMMAND", theme::FontTitle, {Margin, midY}, theme::Accent);
     ui::drawText(target, m_font, ui::utf8("CONTRÔLE DE LA PORTE  //  v" SGC_VERSION), theme::FontNormal,
                  {size.x - Margin, midY}, theme::TextDim, ui::Align::Right);
+
+    // Blinking power alert.
+    if (m_power.incident() != control::PowerSystem::Incident::None) {
+        const sf::Color color = m_power.grid() <= 0.f ? theme::Danger : theme::Warning;
+        if (std::fmod(m_time, 1.f) < 0.65f)
+            ui::drawText(target, m_font, ui::utf8(m_power.describe()), theme::FontLarge, {size.x / 2.f, midY}, color,
+                         ui::Align::Center);
+    }
 }
 
 } // namespace sgc

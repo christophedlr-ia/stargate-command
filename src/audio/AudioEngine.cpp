@@ -24,14 +24,15 @@ AudioEngine::AudioEngine()
 {
     using namespace synth;
     const Samples sfx[] = {chevronEngage(), chevronLock(), chevronFail(), ringStop(), kawoosh(), horizonClose(),
-                           irisClose(),     irisOpen(),    irisImpact(),  dhdKey(),  errorBuzz()};
+                           irisClose(),     irisOpen(),    irisImpact(),  dhdKey(),  errorBuzz(),
+                           breaker()};
     for (std::size_t i = 0; i < SfxCount; ++i) {
         m_sfxBuffers[i] = makeBuffer(sfx[i]);
         auto& voices = m_sfxVoices.emplace_back();
         for (std::size_t v = 0; v < Voices; ++v)
             voices.emplace_back(m_sfxBuffers[i]);
     }
-    const Samples loops[] = {ringRoll(), horizonHum(), alarm()};
+    const Samples loops[] = {ringRoll(), horizonHum(), alarm(), generatorHum()};
     for (std::size_t i = 0; i < LoopCount; ++i) {
         m_loopBuffers[i] = makeBuffer(loops[i]);
         auto& sound = m_loops.emplace_back(m_loopBuffers[i]);

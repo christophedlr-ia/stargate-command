@@ -75,7 +75,7 @@ std::string GateSystems::describe(const Fault& fault)
 {
     switch (fault.system) {
     case System::Power:
-        return "Alimentation : générateur au naquadah instable";
+        return "Alimentation : transformateur principal instable";
     case System::Rotation:
         return "Anneau : moteur de rotation grippé";
     case System::Chevron:

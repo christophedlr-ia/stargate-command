@@ -68,6 +68,8 @@ bool Settings::load(const std::filesystem::path& path)
             arrivals = static_cast<Arrivals>(std::clamp(number, 0, 3));
         else if (key == "random_faults" && parse(value, number))
             randomFaults = number != 0;
+        else if (key == "power_incidents" && parse(value, number))
+            powerIncidents = static_cast<Arrivals>(std::clamp(number, 0, 3));
     }
     width = std::clamp(width, 800u, 7680u);
     height = std::clamp(height, 450u, 4320u);
@@ -89,7 +91,8 @@ bool Settings::save(const std::filesystem::path& path) const
         << "muted = " << (muted ? 1 : 0) << '\n'
         << "time_scale = " << timeScale << '\n'
         << "arrivals = " << static_cast<int>(arrivals) << '\n'
-        << "random_faults = " << (randomFaults ? 1 : 0) << '\n';
+        << "random_faults = " << (randomFaults ? 1 : 0) << '\n'
+        << "power_incidents = " << static_cast<int>(powerIncidents) << '\n';
     return static_cast<bool>(out);
 }
 

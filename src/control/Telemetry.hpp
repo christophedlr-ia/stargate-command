@@ -2,7 +2,6 @@
 
 #include "control/GateController.hpp"
 #include "control/GateSystems.hpp"
-#include "gate/GateView.hpp"
 
 #include <array>
 #include <random>
@@ -29,7 +28,7 @@ public:
     static constexpr std::size_t HistorySize = 240;
     static constexpr float SampleInterval = 0.25f; // 60 s of history
 
-    Telemetry(const GateController& controller, const GateSystems& systems, const gate::GateView& gate);
+    Telemetry(const GateController& controller, const GateSystems& systems);
 
     void update(float dt);
 
@@ -45,7 +44,6 @@ private:
 
     const GateController& m_controller;
     const GateSystems& m_systems;
-    const gate::GateView& m_gate;
     std::array<float, ChannelCount> m_values{2.f, 22.f, 0.f};
     std::array<std::array<float, HistorySize>, ChannelCount> m_history{};
     std::size_t m_head = 0;  // next sample slot

@@ -25,9 +25,10 @@ public:
         IrisImpact,
         DhdKey,
         ErrorBuzz,
+        Breaker,
         Count
     };
-    enum class Loop { RingRoll, HorizonHum, Alarm, Count };
+    enum class Loop { RingRoll, HorizonHum, Alarm, GeneratorHum, Count };
 
     AudioEngine();
 

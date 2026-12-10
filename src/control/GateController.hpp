@@ -1,6 +1,7 @@
 #pragma once
 
 #include "control/GateSystems.hpp"
+#include "control/PowerSystem.hpp"
 #include "dial/Address.hpp"
 #include "dial/GateNetwork.hpp"
 #include "gate/GateView.hpp"
@@ -32,7 +33,13 @@ public:
         std::string sender; // empty for an unknown code
     };
 
-    GateController(gate::GateView& gate, GateSystems& systems);
+    GateController(gate::GateView& gate, GateSystems& systems, PowerSystem& power);
+
+    [[nodiscard]] const PowerSystem& power() const { return m_power; }
+    /// Power the gate asks for in its current state.
+    [[nodiscard]] float powerDemand() const;
+    /// How close an underpowered outgoing wormhole is to collapsing, 0 to 1.
+    [[nodiscard]] float starvation() const;
 
     /// Reserves the idle gate for a diagnostic or a repair. Returns false if busy.
     bool beginMaintenance();
@@ -85,12 +92,17 @@ private:
 
     void setState(State state);
     void message(const std::string& text, Severity severity = Severity::Info);
+    void updatePower(float dt);
+    [[nodiscard]] float addressFactor() const;
     void updateDialing(float dt);
     void updateIncoming(float dt);
     void finish(const std::string& text, Severity severity);
 
     gate::GateView& m_gate;
     GateSystems& m_systems;
+    PowerSystem& m_power;
+    float m_starved = 0.f; // seconds of missing power, weighted by the gap
+    bool m_unstable = false; // the lack of power was reported
     std::string m_failure; // reason shown when the dialing fails
     State m_state = State::Idle;
     Direction m_direction = Direction::Outgoing;

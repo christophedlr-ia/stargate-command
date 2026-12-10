@@ -24,6 +24,8 @@ using Samples = std::vector<std::int16_t>;
 [[nodiscard]] Samples irisImpact();    // something hits the closed iris
 [[nodiscard]] Samples alarm();         // seamless loop: unscheduled activation klaxon
 [[nodiscard]] Samples dhdKey();        // DHD key press
+[[nodiscard]] Samples breaker();       // heavy switch, power lost or back
+[[nodiscard]] Samples generatorHum();  // seamless loop: naquadah generator
 [[nodiscard]] Samples errorBuzz();     // rejected input
 
 } // namespace sgc::audio::synth

@@ -24,21 +24,31 @@ void Iris::setGeometry(sf::Vector2f center, float radius)
     rebuild();
 }
 
+void Iris::crank(bool close)
+{
+    close ? this->close() : open();
+    m_cranked = true;
+}
+
 void Iris::close()
 {
+    m_cranked = false;
     if (m_state == State::Open || m_state == State::Opening)
         m_state = State::Closing;
 }
 
 void Iris::open()
 {
+    m_cranked = false;
     if (m_state == State::Closed || m_state == State::Closing)
         m_state = State::Opening;
 }
 
 void Iris::update(float dt)
 {
-    const float step = dt / MoveDuration;
+    if (!m_powered && !m_cranked)
+        return;
+    const float step = dt / (m_cranked ? CrankDuration : MoveDuration);
     if (m_state == State::Closing) {
         m_closure = std::min(1.f, m_closure + step);
         if (m_closure >= 1.f)
