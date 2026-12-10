@@ -27,8 +27,8 @@ std::string toStd(const sf::String& text)
 DestinationDialog::DestinationDialog(const sf::Font& font)
     : m_font(font)
     , m_panel(font, {})
-    , m_name(font, ui::utf8("Nom de la destination"))
-    , m_designation(font, ui::utf8("Désignation (ex. P3X-774)"))
+    , m_name(font, ui::utf8("Nom (facultatif)"))
+    , m_designation(font, ui::utf8("Automatique si vide (ex. P3X-774)"))
     , m_addressDisplay(font)
     , m_keyboard(font)
     , m_saveButton(font, ui::utf8("ENREGISTRER"), ui::Button::Style::Accent)
@@ -165,8 +165,8 @@ void DestinationDialog::draw(sf::RenderTarget& target) const
         ui::drawText(target, m_font, ui::utf8(text), theme::FontSmall,
                      {field.position.x, field.position.y - LabelHeight / 2.f}, theme::TextDim);
     };
-    label(m_name.bounds(), "NOM");
-    label(m_designation.bounds(), "DÉSIGNATION");
+    label(m_name.bounds(), "NOM (facultatif)");
+    label(m_designation.bounds(), "DÉSIGNATION (automatique si vide)");
     label(m_addressDisplay.bounds(), "ADRESSE (cliquez les glyphes, ORIGINE termine l'adresse)");
 
     m_name.draw(target);

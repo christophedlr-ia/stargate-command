@@ -1,9 +1,11 @@
 #include "ui/ListBox.hpp"
 
+#include "gate/Glyphs.hpp"
 #include "ui/Draw.hpp"
 #include "ui/Theme.hpp"
 
 #include <SFML/Graphics/RectangleShape.hpp>
+#include <SFML/Graphics/VertexArray.hpp>
 #include <SFML/System/Time.hpp>
 
 #include <algorithm>
@@ -12,6 +14,7 @@ namespace sgc::ui {
 
 namespace {
 constexpr float DoubleClickDelay = 0.4f;
+constexpr float LabelLine = 30.f; // height of the label under the glyphs
 constexpr float Inner = 4.f; // gap between the frame and the rows
 } // namespace
 
@@ -42,7 +45,7 @@ void ListBox::setSelected(std::optional<std::size_t> index)
 std::size_t ListBox::visibleRows() const
 {
     const float height = bounds().size.y - 2.f * Inner;
-    return height > 0.f ? static_cast<std::size_t>(height / RowHeight) : 0;
+    return height > 0.f ? static_cast<std::size_t>(height / m_rowHeight) : 0;
 }
 
 std::size_t ListBox::maxScroll() const
@@ -58,7 +61,7 @@ std::optional<std::size_t> ListBox::rowAt(sf::Vector2i point) const
     const float y = static_cast<float>(point.y) - bounds().position.y - Inner;
     if (y < 0.f)
         return std::nullopt;
-    const auto row = static_cast<std::size_t>(y / RowHeight);
+    const auto row = static_cast<std::size_t>(y / m_rowHeight);
     if (row >= visibleRows())
         return std::nullopt;
     const std::size_t index = m_scroll + row;
@@ -192,8 +195,8 @@ void ListBox::draw(sf::RenderTarget& target) const
     const std::size_t end = std::min(m_items.size(), m_scroll + visibleRows());
 
     for (std::size_t i = m_scroll; i < end; ++i) {
-        const float y = b.position.y + Inner + static_cast<float>(i - m_scroll) * RowHeight;
-        const sf::FloatRect row({b.position.x + Inner, y}, {rowWidth, RowHeight - 2.f});
+        const float y = b.position.y + Inner + static_cast<float>(i - m_scroll) * m_rowHeight;
+        const sf::FloatRect row({b.position.x + Inner, y}, {rowWidth, m_rowHeight - 2.f});
 
         const bool isSelected = m_selected == i;
         if (isSelected || m_hovered == i) {
@@ -209,8 +212,21 @@ void ListBox::draw(sf::RenderTarget& target) const
             target.draw(mark);
         }
 
-        const float midY = y + (RowHeight - 2.f) / 2.f;
         const auto& item = m_items[i];
+        float midY = row.getCenter().y;
+        if (!item.glyphs.empty()) {
+            const float bottom = row.position.y + row.size.y;
+            midY = bottom - LabelLine / 2.f;
+            const float line = row.size.y - LabelLine; // square cells, left-aligned
+            sf::VertexArray glyphs(sf::PrimitiveType::Triangles);
+            for (std::size_t g = 0; g < item.glyphs.size(); ++g) {
+                const sf::Vector2f center{row.position.x + 12.f + line * (static_cast<float>(g) + 0.5f),
+                                          row.position.y + line / 2.f};
+                gate::appendGlyph(glyphs, item.glyphs[g], center, line * 0.36f, 0.f, line * 0.045f,
+                                  isSelected ? theme::Accent : theme::Text);
+            }
+            target.draw(glyphs);
+        }
         float detailWidth = 0.f;
         if (!item.detail.isEmpty()) {
             auto detail = makeText(m_font, item.detail, theme::FontSmall,
