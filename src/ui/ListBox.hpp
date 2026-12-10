@@ -13,13 +13,15 @@
 
 namespace sgc::ui {
 
-/// Scrollable list of rows with a main label and an optional right-aligned detail.
+/// Scrollable list of rows with a main label and an optional right-aligned detail,
+/// under a line of gate glyphs when the item has some.
 /// Scrolls by whole rows, with the mouse wheel or the keyboard when focused.
 class ListBox : public Widget {
 public:
     struct Item {
         sf::String label;
         sf::String detail;
+        std::vector<int> glyphs{};
     };
 
     explicit ListBox(const sf::Font& font);
@@ -35,13 +37,14 @@ public:
     /// Called on double click or Enter.
     void setOnActivate(std::function<void(std::size_t)> callback) { m_onActivate = std::move(callback); }
 
+    /// Rows showing glyphs need about 75 pixels.
+    void setRowHeight(float height) { m_rowHeight = height; }
     void setEmptyText(sf::String text) { m_emptyText = std::move(text); }
 
     bool handleEvent(const sf::Event& event) override;
     void draw(sf::RenderTarget& target) const override;
 
 private:
-    static constexpr float RowHeight = 32.f;
     static constexpr float ScrollbarWidth = 6.f;
 
     [[nodiscard]] std::size_t visibleRows() const;
@@ -57,6 +60,7 @@ private:
     std::optional<std::size_t> m_hovered;
     std::size_t m_scroll = 0;
     sf::String m_emptyText;
+    float m_rowHeight = 32.f;
 
     std::function<void(std::size_t)> m_onSelect;
     std::function<void(std::size_t)> m_onActivate;

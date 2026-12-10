@@ -231,7 +231,7 @@ void GateController::update(float dt)
             if (m_direction == Direction::Incoming)
                 message("Vortex entrant établi : en attente du code d'identification", Severity::Warning);
             else
-                message("Vortex établi avec " + m_destination->name, Severity::Success);
+                message("Vortex établi avec " + m_destination->displayName(), Severity::Success);
         }
         break;
     case State::Connected:

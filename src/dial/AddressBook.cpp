@@ -24,13 +24,31 @@ std::optional<std::size_t> AddressBook::indexOf(const Address& address) const
 
 std::string AddressBook::check(const Destination& entry, std::optional<std::size_t> ignore) const
 {
-    if (entry.name.empty())
-        return "Le nom de la destination est obligatoire";
     if (const AddressError error = validate(entry.address); error != AddressError::None)
         return describe(error);
     if (const auto existing = indexOf(entry.address); existing && existing != ignore)
-        return "Cette adresse est déjà celle de " + m_entries[*existing].name;
+        return "Cette adresse est déjà celle de " + m_entries[*existing].displayName();
     return {};
+}
+
+std::string AddressBook::defaultDesignation(const Address& address, const std::vector<Destination>& others)
+{
+    unsigned hash = 17;
+    for (const int glyph : address)
+        hash = hash * 39U + static_cast<unsigned>(glyph);
+
+    constexpr unsigned Count = 8 * 26 * 900; // P2A-100 .. P9Z-999
+    std::string designation;
+    for (unsigned attempt = 0; attempt < Count; ++attempt) {
+        const unsigned n = (hash % Count + attempt) % Count;
+        designation = "P";
+        designation += static_cast<char>('2' + n / (26 * 900));
+        designation += static_cast<char>('A' + n / 900 % 26);
+        designation += "-" + std::to_string(100 + n % 900);
+        if (std::ranges::find(others, designation, &Destination::designation) == others.end())
+            break;
+    }
+    return designation;
 }
 
 namespace {
@@ -65,8 +83,11 @@ bool AddressBook::load(const std::filesystem::path& path)
             entry.address.push_back(glyph);
 
         const bool duplicate = std::ranges::find(entries, entry.address, &Destination::address) != entries.end();
-        if (!entry.name.empty() && validate(entry.address) == AddressError::None && !duplicate)
-            entries.push_back(std::move(entry));
+        if (validate(entry.address) != AddressError::None || duplicate)
+            continue;
+        if (entry.designation.empty())
+            entry.designation = defaultDesignation(entry.address, entries);
+        entries.push_back(std::move(entry));
     }
     m_entries = std::move(entries);
     return true;
@@ -101,6 +122,8 @@ bool AddressBook::add(Destination entry)
 {
     if (!check(entry).empty())
         return false;
+    if (entry.designation.empty())
+        entry.designation = defaultDesignation(entry.address, m_entries);
     m_entries.push_back(std::move(entry));
     return true;
 }
@@ -109,6 +132,8 @@ bool AddressBook::replace(std::size_t index, Destination entry)
 {
     if (index >= m_entries.size() || !check(entry, index).empty())
         return false;
+    if (entry.designation.empty())
+        entry.designation = defaultDesignation(entry.address, m_entries);
     m_entries[index] = std::move(entry);
     return true;
 }

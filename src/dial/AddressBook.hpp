@@ -22,8 +22,8 @@ public:
     /// Index of the entry with this address, if any.
     [[nodiscard]] std::optional<std::size_t> indexOf(const Address& address) const;
 
-    /// Checks an entry before adding it (or replacing entry `ignore`): non-empty
-    /// name, valid address not already used by another entry. Returns an error
+    /// Checks an entry before adding it (or replacing entry `ignore`): valid
+    /// address not already used by another entry. Returns an error
     /// message (UTF-8), empty when the entry is acceptable.
     [[nodiscard]] std::string check(const Destination& entry,
                                     std::optional<std::size_t> ignore = std::nullopt) const;
@@ -38,12 +38,18 @@ public:
     bool load(const std::filesystem::path& path);
     bool save(const std::filesystem::path& path) const;
 
+    /// An entry without designation is given one (see defaultDesignation()).
     /// Return false and leave the book unchanged when check() fails.
     bool add(Destination entry);
     bool replace(std::size_t index, Destination entry);
     void remove(std::size_t index);
 
 private:
+    /// Designation the computer gives to an address ("P3X-774" style): always
+    /// the same for an address, unless another entry of `others` has it.
+    [[nodiscard]] static std::string defaultDesignation(const Address& address,
+                                                        const std::vector<Destination>& others);
+
     std::vector<Destination> m_entries;
 };
 

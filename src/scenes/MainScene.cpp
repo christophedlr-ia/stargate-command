@@ -3,7 +3,6 @@
 #include "core/Paths.hpp"
 
 #include "core/Application.hpp"
-#include "core/TextUtil.hpp"
 #include "dial/GateNetwork.hpp"
 #include "gate/GateTheme.hpp"
 #include "gate/Glyphs.hpp"
@@ -31,12 +30,10 @@ constexpr float StatusHeight = 44.f;
 constexpr float SideWidth = 580.f;
 constexpr float CommandHeight = 222.f;
 constexpr float ButtonHeight = 46.f;
-constexpr float SearchHeight = 40.f;
 constexpr float Gap = 12.f;
 constexpr float AddressHeight = 56.f; // address slots under the gate
 constexpr float KeyHelpHeight = 22.f;
 constexpr float ErrorFlashDuration = 1.2f;
-constexpr float DeleteConfirmDelay = 3.f;
 
 ui::StatusBar::Level toLevel(control::GateController::Severity severity)
 {
@@ -61,13 +58,7 @@ MainScene::MainScene(Application& app)
     , m_gatePanel(m_font, ui::utf8("PORTE DES ÉTOILES"))
     , m_addressDisplay(m_font)
     , m_commandPanel(m_font, ui::utf8("COMMANDES"))
-    , m_destinationPanel(m_font, ui::utf8("RÉPERTOIRE DES ADRESSES"))
-    , m_search(m_font, ui::utf8("Rechercher une destination..."))
-    , m_destinations(m_font)
-    , m_dialEntryButton(m_font, ui::utf8("NUMÉROTER"), ui::Button::Style::Accent)
-    , m_addEntryButton(m_font, ui::utf8("AJOUTER"))
-    , m_editEntryButton(m_font, ui::utf8("MODIFIER"))
-    , m_deleteEntryButton(m_font, ui::utf8("SUPPRIMER"), ui::Button::Style::Danger)
+    , m_bookWindow(m_font, m_book)
     , m_dialog(m_font)
     , m_composePanel(m_font, ui::utf8("COMPOSITION MANUELLE"))
     , m_eraseButton(m_font, ui::utf8("EFFACER"))
@@ -83,7 +74,7 @@ MainScene::MainScene(Application& app)
     , m_settingsPanel(m_font, app.settings())
 {
     addCommand("COMPOSER", ui::Button::Style::Accent, [this] { setSidePanel(SidePanel::Compose); });
-    addCommand("RÉPERTOIRE", ui::Button::Style::Normal, [this] { setSidePanel(SidePanel::Book); });
+    addCommand("RÉPERTOIRE", ui::Button::Style::Normal, [this] { m_bookWindow.open(); });
     addCommand("JOURNAL", ui::Button::Style::Normal, [this] { setSidePanel(SidePanel::Journal); });
     addCommand("DIAGNOSTIC", ui::Button::Style::Normal, [this] { setSidePanel(SidePanel::Diagnostic); });
     addCommand("TÉLÉMÉTRIE", ui::Button::Style::Normal, [this] { setSidePanel(SidePanel::Telemetry); });
@@ -102,18 +93,10 @@ MainScene::MainScene(Application& app)
     addCommand("QUITTER", ui::Button::Style::Danger, [this] { this->app().quit(); });
 
     // Address book.
-    m_search.setMaxLength(32);
-    m_search.setOnChange([this](const sf::String&) { refreshDestinations(); });
-    m_destinations.setEmptyText(ui::utf8("Aucune destination"));
-    m_destinations.setOnSelect([this](std::size_t row) { selectEntry(m_filtered[row]); });
-    m_destinations.setOnActivate([this](std::size_t row) {
-        selectEntry(m_filtered[row]);
-        onDial();
-    });
-    m_dialEntryButton.setOnClick([this] { onDial(); });
-    m_addEntryButton.setOnClick([this] { addEntry(); });
-    m_editEntryButton.setOnClick([this] { editEntry(); });
-    m_deleteEntryButton.setOnClick([this] { deleteEntry(); });
+    m_bookWindow.setOnChoose([this](std::size_t index) { return prepareDial(index); });
+    m_bookWindow.setOnAdd([this] { addEntry(); });
+    m_bookWindow.setOnEdit([this](std::size_t index) { editEntry(index); });
+    m_bookWindow.setOnDelete([this](std::size_t index) { deleteEntry(index); });
 
     // Persistence: start from the saved book when there is one.
     m_bookPath = dial::AddressBook::defaultPath();
@@ -162,13 +145,12 @@ MainScene::MainScene(Application& app)
     m_gateControl.setOnImpact([this] { m_audio.play(audio::AudioEngine::Sfx::IrisImpact); });
     m_journalPanel.setOnExport([this](const auto& entries) { exportJournal(entries); });
 
-    m_widgets = {&m_search, &m_destinations, &m_dialEntryButton, &m_addEntryButton, &m_editEntryButton, &m_deleteEntryButton, &m_dhd, &m_eraseButton, &m_abortButton};
+    m_widgets = {&m_dhd, &m_eraseButton, &m_abortButton};
     for (auto& button : m_commands)
         m_widgets.push_back(button.get());
 
     layout();
-    refreshDestinations();
-    setSidePanel(SidePanel::Book);
+    setSidePanel(SidePanel::Compose);
     syncDialingWidgets();
     updateGateState();
     notify(("Système en ligne. Bienvenue au SGC."), ui::StatusBar::Level::Success);
@@ -211,21 +193,9 @@ void MainScene::layout()
                                   {buttonWidth, ButtonHeight}});
     }
 
-    // Side panel: destination list or DHD, at the same place.
+    // Side panels, all at the same place.
     const float sideTop = HeaderBottom + Margin + CommandHeight + Margin;
     const sf::FloatRect sideBounds({sideX, sideTop}, {SideWidth, contentBottom - sideTop});
-    m_destinationPanel.setBounds(sideBounds);
-    const auto listArea = m_destinationPanel.contentArea();
-    m_search.setBounds({listArea.position, {listArea.size.x, SearchHeight}});
-    m_destinations.setBounds({{listArea.position.x, listArea.position.y + SearchHeight + Gap},
-                              {listArea.size.x, listArea.size.y - SearchHeight - ButtonHeight - 2.f * Gap}});
-    const float bookButtonsY = listArea.position.y + listArea.size.y - ButtonHeight;
-    const float bookButtonWidth = (listArea.size.x - 3.f * Gap) / 4.f;
-    ui::Button* bookButtons[] = {&m_dialEntryButton, &m_addEntryButton, &m_editEntryButton, &m_deleteEntryButton};
-    for (std::size_t i = 0; i < 4; ++i)
-        bookButtons[i]->setBounds({{listArea.position.x + static_cast<float>(i) * (bookButtonWidth + Gap), bookButtonsY},
-                                   {bookButtonWidth, ButtonHeight}});
-
     m_composePanel.setBounds(sideBounds);
     m_diagnosticPanel.setBounds(sideBounds);
     m_telemetryPanel.setBounds(sideBounds);
@@ -243,54 +213,25 @@ void MainScene::layout()
     m_statusBar.setBounds({{0.f, size.y - StatusHeight}, {size.x, StatusHeight}});
 }
 
-void MainScene::refreshDestinations()
-{
-    const std::u32string query = foldForSearch(m_search.text());
-    const auto& all = m_book.entries();
-
-    m_filtered.clear();
-    std::vector<ui::ListBox::Item> items;
-    for (std::size_t i = 0; i < all.size(); ++i) {
-        const auto& d = all[i];
-        if (!query.empty() && !containsFolded(d.name, query) && !containsFolded(d.designation, query))
-            continue;
-        m_filtered.push_back(i);
-        items.push_back({ui::utf8(d.name), ui::utf8(d.designation)});
-    }
-    m_destinations.setItems(std::move(items));
-
-    // The selection follows the destination, not the row (#28): kept if it is
-    // still listed, cleared otherwise.
-    std::optional<std::size_t> row;
-    if (m_selectedEntry) {
-        const auto it = std::ranges::find(m_filtered, *m_selectedEntry);
-        if (it != m_filtered.end())
-            row = static_cast<std::size_t>(it - m_filtered.begin());
-    }
-    m_destinations.setSelected(row);
-}
-
 void MainScene::notAvailable(const std::string& module, const std::string& feature)
 {
     notify(("Module « " + module + " » non disponible (" + feature + ")"),
                            ui::StatusBar::Level::Warning);
 }
 
-void MainScene::selectEntry(std::optional<std::size_t> entry)
+std::string MainScene::prepareDial(std::size_t entry)
 {
-    if (entry != m_selectedEntry)
-        m_deleteConfirm = 0.f;
-    m_selectedEntry = entry;
-    if (!entry)
-        return;
-    const auto& destination = m_book.at(*entry);
-    if (m_gateControl.isIdle()) {
-        // Selecting a destination loads its address, ready to dial or to edit on the DHD.
-        m_input = destination.address;
-        m_errorFlash = 0.f;
+    if (!m_gateControl.isIdle()) {
+        m_audio.play(audio::AudioEngine::Sfx::ErrorBuzz);
+        return "Porte en service : attendre la fin de la connexion ou l'interrompre";
     }
-    notify(("Destination sélectionnée : " + destination.name + " ("
-                                    + destination.designation + ")"), ui::StatusBar::Level::Info, "RÉPERTOIRE");
+    const auto& destination = m_book.at(entry);
+    m_input = destination.address;
+    m_errorFlash = 0.f;
+    setSidePanel(SidePanel::Compose);
+    notify("DHD prêt pour " + destination.displayName() + " : appuyer sur le bouton central ou Entrée",
+           ui::StatusBar::Level::Info, "RÉPERTOIRE");
+    return {};
 }
 
 void MainScene::scheduleArrival()
@@ -372,69 +313,47 @@ void MainScene::addEntry()
             return error;
         m_book.add(entry);
         saveBook();
-        m_selectedEntry = m_book.indexOf(entry.address);
-        refreshDestinations();
-        notify(("Destination ajoutée : " + entry.name), ui::StatusBar::Level::Success, "RÉPERTOIRE");
+        const std::size_t index = m_book.size() - 1;
+        m_bookWindow.refresh(index);
+        notify("Destination ajoutée : " + m_book.at(index).displayName(), ui::StatusBar::Level::Success, "RÉPERTOIRE");
         return std::string{};
     });
-    // Starts from the address entered on the DHD, if any; editable on the glyph keyboard.
-    m_dialog.open("NOUVELLE DESTINATION", {"", "", m_input});
+    // Starts from the address entered on the DHD if it is a new one.
+    m_dialog.open("NOUVELLE DESTINATION", {"", "", m_book.indexOf(m_input) ? dial::Address{} : m_input});
 }
 
-void MainScene::editEntry()
+void MainScene::editEntry(std::size_t index)
 {
-    if (!m_selectedEntry)
-        return;
-    const std::size_t index = *m_selectedEntry;
     const auto& current = m_book.at(index);
     m_dialog.setOnSave([this, index](const dial::Destination& entry) {
         if (std::string error = m_book.check(entry, index); !error.empty())
             return error;
         m_book.replace(index, entry);
         saveBook();
-        refreshDestinations();
-        notify(("Destination modifiée : " + entry.name), ui::StatusBar::Level::Success, "RÉPERTOIRE");
+        m_bookWindow.refresh(index);
+        notify("Destination modifiée : " + m_book.at(index).displayName(), ui::StatusBar::Level::Success, "RÉPERTOIRE");
         return std::string{};
     });
-    m_dialog.open("MODIFIER : " + current.name, current);
+    m_dialog.open("MODIFIER : " + current.displayName(), current);
 }
 
-void MainScene::deleteEntry()
+void MainScene::deleteEntry(std::size_t index)
 {
-    if (!m_selectedEntry)
-        return;
-    if (m_deleteConfirm <= 0.f) {
-        m_deleteConfirm = DeleteConfirmDelay;
-        notify(("Cliquer sur CONFIRMER pour supprimer " + m_book.at(*m_selectedEntry).name),
-                               ui::StatusBar::Level::Warning, "RÉPERTOIRE");
-        return;
-    }
-    const std::string name = m_book.at(*m_selectedEntry).name;
-    m_book.remove(*m_selectedEntry);
-    m_selectedEntry.reset();
-    m_deleteConfirm = 0.f;
+    const std::string name = m_book.at(index).displayName();
+    m_book.remove(index);
     saveBook();
-    refreshDestinations();
-    notify(("Destination supprimée : " + name), ui::StatusBar::Level::Success, "RÉPERTOIRE");
+    m_bookWindow.refresh(m_book.size() > 0 ? std::optional(std::min(index, m_book.size() - 1)) : std::nullopt);
+    notify("Destination supprimée : " + name, ui::StatusBar::Level::Success, "RÉPERTOIRE");
 }
 
 void MainScene::setSidePanel(SidePanel panel)
 {
     m_sidePanel = panel;
     const bool compose = panel == SidePanel::Compose;
-    const bool book = panel == SidePanel::Book;
-    m_search.setVisible(book);
-    m_destinations.setVisible(book);
-    m_dialEntryButton.setVisible(book);
-    m_addEntryButton.setVisible(book);
-    m_editEntryButton.setVisible(book);
-    m_deleteEntryButton.setVisible(book);
     m_dhd.setVisible(compose);
     m_eraseButton.setVisible(compose);
     m_abortButton.setVisible(compose);
 
-    m_search.setFocused(false);
-    m_destinations.setFocused(false);
     m_dhd.setFocused(compose); // keyboard dialing right away
 }
 
@@ -504,7 +423,7 @@ void MainScene::syncDialingWidgets()
         caption = "ENTRANTE";
     else if (const auto* destination = m_gateControl.destination();
         destination && m_gateControl.state() == control::GateController::State::Connected)
-        caption = "VERS " + destination->name;
+        caption = "VERS " + destination->displayName();
     else if (m_gateControl.state() == control::GateController::State::Maintenance)
         caption = "MAINTENANCE";
     else if (!idle)
@@ -518,10 +437,6 @@ void MainScene::syncDialingWidgets()
     m_dhd.setDialActive(!idle);
 
     m_eraseButton.setEnabled(idle && !m_input.empty());
-    m_dialEntryButton.setEnabled(idle && dial::isComplete(m_input));
-    m_editEntryButton.setEnabled(m_selectedEntry.has_value());
-    m_deleteEntryButton.setEnabled(m_selectedEntry.has_value());
-    m_deleteEntryButton.setLabel(ui::utf8(m_deleteConfirm > 0.f ? "CONFIRMER" : "SUPPRIMER"));
     m_abortButton.setEnabled(!idle && m_gateControl.state() != control::GateController::State::Closing);
 }
 
@@ -546,8 +461,32 @@ void MainScene::updateGateState()
 
 void MainScene::handleEvent(const sf::Event& event)
 {
+    auto heldFlag = [this](sf::Keyboard::Key code) -> bool* {
+        if (code == sf::Keyboard::Key::Enter)
+            return &m_enterHeld;
+        if (code == sf::Keyboard::Key::Escape)
+            return &m_escapeHeld;
+        return nullptr;
+    };
+    if (const auto* key = event.getIf<sf::Event::KeyPressed>()) {
+        if (bool* held = heldFlag(key->code)) {
+            if (*held)
+                return;
+            *held = true;
+        }
+    } else if (const auto* released = event.getIf<sf::Event::KeyReleased>()) {
+        if (bool* held = heldFlag(released->code))
+            *held = false;
+    } else if (event.is<sf::Event::FocusLost>()) {
+        m_enterHeld = m_escapeHeld = false;
+    }
+
     if (m_dialog.isOpen()) {
         m_dialog.handleEvent(event);
+        return;
+    }
+    if (m_bookWindow.isOpen()) {
+        m_bookWindow.handleEvent(event);
         return;
     }
 
@@ -621,7 +560,7 @@ void MainScene::update(float dt)
             scheduleArrival();
         }
     }
-    m_deleteConfirm = std::max(0.f, m_deleteConfirm - dt);
+    m_bookWindow.update(dt);
     m_dialog.update(dt);
     m_gateControl.update(dt);
     m_gate.update(dt);
@@ -658,7 +597,7 @@ void MainScene::draw(sf::RenderTarget& target) const
         m_telemetryPanel.draw(target);
     } else if (m_sidePanel == SidePanel::Diagnostic) {
         m_diagnosticPanel.draw(target);
-    } else if (m_sidePanel == SidePanel::Compose) {
+    } else {
         m_composePanel.draw(target);
         const auto area = m_composePanel.contentArea();
         ui::drawText(target, m_font,
@@ -666,13 +605,12 @@ void MainScene::draw(sf::RenderTarget& target) const
                      theme::FontSmall,
                      {area.getCenter().x, area.position.y + area.size.y - ButtonHeight - Gap / 2.f - KeyHelpHeight / 2.f},
                      theme::TextDim, ui::Align::Center);
-    } else {
-        m_destinationPanel.draw(target);
     }
     for (const auto* widget : m_widgets)
         widget->draw(target);
 
     m_statusBar.draw(target);
+    m_bookWindow.draw(target);
     m_dialog.draw(target);
 }
 

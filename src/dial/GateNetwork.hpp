@@ -13,6 +13,9 @@ struct Destination {
     std::string name;
     std::string designation;
     Address address;
+
+    /// Given name, or the designation assigned by the computer.
+    [[nodiscard]] const std::string& displayName() const { return name.empty() ? designation : name; }
 };
 
 /// Address of the local gate, which cannot be dialed.

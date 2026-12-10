@@ -6,6 +6,7 @@
 #include "control/GateController.hpp"
 #include "gate/GateView.hpp"
 #include "control/Diagnostic.hpp"
+#include "scenes/AddressBookWindow.hpp"
 #include "scenes/DestinationDialog.hpp"
 #include "audio/AudioEngine.hpp"
 #include "audio/GateSounds.hpp"
@@ -17,10 +18,8 @@
 #include "ui/AddressDisplay.hpp"
 #include "ui/Button.hpp"
 #include "ui/DhdWidget.hpp"
-#include "ui/ListBox.hpp"
 #include "ui/Panel.hpp"
 #include "ui/StatusBar.hpp"
-#include "ui/TextField.hpp"
 
 #include <random>
 #include <memory>
@@ -30,7 +29,8 @@
 namespace sgc {
 
 /// Main control room screen: gate view with the address being dialed, command
-/// panel, and a side panel showing either the destination list or the DHD.
+/// panel, and a side panel showing the DHD or one of the tools. The address
+/// book opens in a window above it.
 class MainScene : public Scene {
 public:
     explicit MainScene(Application& app);
@@ -42,17 +42,17 @@ public:
 private:
     void layout();
     ui::Button& addCommand(const std::string& label, ui::Button::Style style, std::function<void()> action);
-    void refreshDestinations();
     void notAvailable(const std::string& module, const std::string& feature);
 
-    // Manual dialing
-    void selectEntry(std::optional<std::size_t> entry);
+    // Address book
+    /// Loads a destination's address on the DHD. Returns an error message.
+    std::string prepareDial(std::size_t entry);
     void addEntry();
-    void editEntry();
-    void deleteEntry();
+    void editEntry(std::size_t index);
+    void deleteEntry(std::size_t index);
     void saveBook();
     void scheduleArrival();
-    enum class SidePanel { Book, Compose, Diagnostic, Telemetry, Journal, Settings };
+    enum class SidePanel { Compose, Diagnostic, Telemetry, Journal, Settings };
     void setSidePanel(SidePanel panel);
     void scheduleFault();
     void applySettings();
@@ -77,14 +77,10 @@ private:
     gate::GateView m_gate;
     ui::AddressDisplay m_addressDisplay;
     ui::Panel m_commandPanel;
-    ui::Panel m_destinationPanel;
-    ui::TextField m_search;
-    ui::ListBox m_destinations;
-    ui::Button m_dialEntryButton;
-    ui::Button m_addEntryButton;
-    ui::Button m_editEntryButton;
-    ui::Button m_deleteEntryButton;
-    DestinationDialog m_dialog;
+    dial::AddressBook m_book;
+    std::filesystem::path m_bookPath;
+    AddressBookWindow m_bookWindow;
+    DestinationDialog m_dialog; // above the address book window
     ui::Panel m_composePanel;
     ui::DhdWidget m_dhd;
     ui::Button m_eraseButton;
@@ -95,11 +91,10 @@ private:
     /// Widgets receiving events, in priority order.
     std::vector<ui::Widget*> m_widgets;
 
-    dial::AddressBook m_book;
-    std::vector<std::size_t> m_filtered;       // book indices of the listed rows
-    std::optional<std::size_t> m_selectedEntry; // book index
-    std::filesystem::path m_bookPath;
-    float m_deleteConfirm = 0.f; // > 0 while a second click confirms the deletion
+    // Enter and Escape act once per press: their auto-repeat must not reach
+    // the screen behind a window they have just closed.
+    bool m_enterHeld = false;
+    bool m_escapeHeld = false;
 
     control::GateSystems m_systems;
     control::GateController m_gateControl;
@@ -114,7 +109,7 @@ private:
     SettingsPanel m_settingsPanel;
     bool m_timeScaleForced = false; // SGC_TIME_SCALE overrides the setting
     dial::Address m_input; // address entered on the DHD
-    SidePanel m_sidePanel = SidePanel::Book;
+    SidePanel m_sidePanel = SidePanel::Compose;
     float m_nextFault = 0.f; // seconds before the next random fault
     std::mt19937 m_random{std::random_device{}()};
     float m_errorFlash = 0.f;
